@@ -230,27 +230,33 @@
 </div>
 
 {#if contextMenuPage !== null}
+	{@const menuPage = contextMenuPage}
 	<div
+		role="menu"
+		tabindex="-1"
 		class="fixed w-44 text-xs font-medium text-neutral-200 bg-neutral-800 border border-neutral-600 rounded-lg shadow-lg divide-y divide-neutral-700 z-30"
 		style={`left: ${contextMenuPos.x}px; top: ${contextMenuPos.y - 10}px; transform: translateY(-100%);`}
 		on:click|stopPropagation
+		on:keydown={(e) => {
+			if (e.key === "Escape") contextMenuPage = null;
+		}}
 	>
-		<button class="flex items-center gap-2 w-full px-3 py-2 hover:bg-neutral-700 rounded-t-lg cursor-pointer" on:click={() => startRename(contextMenuPage!)}>
+		<button class="flex items-center gap-2 w-full px-3 py-2 hover:bg-neutral-700 rounded-t-lg cursor-pointer" on:click={() => startRename(menuPage)}>
 			<Pencil size={14} />
 			<span>{$t("page_bar.rename")}</span>
 		</button>
-		{#if contextMenuPage > 0}
-			<button class="flex items-center gap-2 w-full px-3 py-2 hover:bg-neutral-700 cursor-pointer" on:click={() => reorderPage(contextMenuPage!, contextMenuPage! - 1)}>
+		{#if menuPage > 0}
+			<button class="flex items-center gap-2 w-full px-3 py-2 hover:bg-neutral-700 cursor-pointer" on:click={() => reorderPage(menuPage, menuPage - 1)}>
 				<span>{$t("page_bar.move_left")}</span>
 			</button>
 		{/if}
-		{#if contextMenuPage < profile.pages.length - 1}
-			<button class="flex items-center gap-2 w-full px-3 py-2 hover:bg-neutral-700 cursor-pointer" on:click={() => reorderPage(contextMenuPage!, contextMenuPage! + 1)}>
+		{#if menuPage < profile.pages.length - 1}
+			<button class="flex items-center gap-2 w-full px-3 py-2 hover:bg-neutral-700 cursor-pointer" on:click={() => reorderPage(menuPage, menuPage + 1)}>
 				<span>{$t("page_bar.move_right")}</span>
 			</button>
 		{/if}
 		{#if profile.pages.length > 1}
-			<button class="flex items-center gap-2 w-full px-3 py-2 text-red-400 hover:bg-neutral-700 rounded-b-lg cursor-pointer" on:click={() => removePage(contextMenuPage!)}>
+			<button class="flex items-center gap-2 w-full px-3 py-2 text-red-400 hover:bg-neutral-700 rounded-b-lg cursor-pointer" on:click={() => removePage(menuPage)}>
 				<Trash size={14} />
 				<span>{$t("page_bar.delete")}</span>
 			</button>
