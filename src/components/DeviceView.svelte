@@ -6,6 +6,7 @@
 	import type { CopiedItem } from "$lib/propertyInspector";
 
 	import Key from "./Key.svelte";
+	import PageBar from "./PageBar.svelte";
 
 	import { t } from "$lib/i18n";
 	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
@@ -14,14 +15,19 @@
 
 	export let device: DeviceInfo;
 	export let profile: Profile;
+	export let selectedPage: number = 0;
 
 	export let selectedDevice: string;
+
+	$: currentPageIndex = selectedPage < profile.pages.length ? selectedPage : 0;
+	$: currentPage = profile.pages[currentPageIndex] ?? profile.pages[0];
 
 	function handleDragStart({ dataTransfer }: DragEvent, controller: string, position: number) {
 		if (!dataTransfer) return;
 		dataTransfer.effectAllowed = "move";
 		dataTransfer.setData("controller", controller);
 		dataTransfer.setData("position", position.toString());
+		dataTransfer.setData("page", currentPageIndex.toString());
 	}
 
 	function handleDragOver(event: DragEvent) {
@@ -32,8 +38,8 @@
 	}
 
 	async function handleDrop({ dataTransfer }: DragEvent, controller: string, position: number) {
-		let context = { device: device.id, profile: profile.id, controller, position };
-		let array = controller == "Encoder" ? profile.sliders : controller == "Infobar" ? profile.infobars : profile.keys;
+		let context: Context = { device: device.id, profile: profile.id, page: currentPageIndex, controller, position };
+		let array = controller == "Encoder" ? currentPage.sliders : controller == "Infobar" ? currentPage.infobars : currentPage.keys;
 		if (dataTransfer?.getData("action")) {
 			let action = JSON.parse(dataTransfer?.getData("action"));
 			if (array[position]) {
@@ -43,10 +49,12 @@
 			profile = profile;
 		} else if (dataTransfer?.getData("controller")) {
 			let oldController = dataTransfer?.getData("controller");
-			let oldArray = oldController == "Encoder" ? profile.sliders : oldController == "Infobar" ? profile.infobars : profile.keys;
+			let oldPageIndex = parseInt(dataTransfer?.getData("page") || currentPageIndex.toString(), 10);
+			let oldPage = profile.pages[oldPageIndex] ?? currentPage;
+			let oldArray = oldController == "Encoder" ? oldPage.sliders : oldController == "Infobar" ? oldPage.infobars : oldPage.keys;
 			let oldPosition = parseInt(dataTransfer?.getData("position"));
 			let response: ActionInstance = await invoke("move_instance", {
-				source: { device: device.id, profile: profile.id, controller: oldController, position: oldPosition },
+				source: { device: device.id, profile: profile.id, page: oldPageIndex, controller: oldController, position: oldPosition },
 				destination: context,
 				retain: false,
 			});
@@ -59,7 +67,8 @@
 	}
 
 	async function handlePaste(item: CopiedItem, destination: Context) {
-		let array = destination.controller == "Encoder" ? profile.sliders : destination.controller == "Infobar" ? profile.infobars : profile.keys;
+		let targetPage = profile.pages[destination.page] ?? currentPage;
+		let array = destination.controller == "Encoder" ? targetPage.sliders : destination.controller == "Infobar" ? targetPage.infobars : targetPage.keys;
 
 		if (item.type == "action") {
 			if (array[destination.position]) return;
@@ -182,8 +191,8 @@
 				<div class="flex flex-row" role="row">
 					{#each { length: device.columns } as _, c}
 						<Key
-							context={{ device: device.id, profile: profile.id, controller: "Keypad", position: r * device.columns + c }}
-							bind:inslot={profile.keys[r * device.columns + c]}
+							context={{ device: device.id, profile: profile.id, page: currentPageIndex, controller: "Keypad", position: r * device.columns + c }}
+							bind:inslot={currentPage.keys[r * device.columns + c]}
 							on:dragover={handleDragOver}
 							on:drop={(event) => handleDrop(event, "Keypad", r * device.columns + c)}
 							on:dragstart={(event) => handleDragStart(event, "Keypad", r * device.columns + c)}
@@ -200,8 +209,8 @@
 		<div class="flex flex-row justify-between" role="row" style={`width: ${keypadRowWidth}px;`}>
 			{#each { length: device.encoders } as _, i}
 				<Key
-					context={{ device: device.id, profile: profile.id, controller: "Encoder", position: i }}
-					bind:inslot={profile.sliders[i]}
+					context={{ device: device.id, profile: profile.id, page: currentPageIndex, controller: "Encoder", position: i }}
+					bind:inslot={currentPage.sliders[i]}
 					on:dragover={handleDragOver}
 					on:drop={(event) => handleDrop(event, "Encoder", i)}
 					on:dragstart={(event) => handleDragStart(event, "Encoder", i)}
@@ -220,8 +229,8 @@
 					{#each { length: device.infobars } as _, j}
 						<div class="px-3.5 py-[3.5px]">
 							<Key
-								context={{ device: device.id, profile: profile.id, controller: "Infobar", position: j }}
-								bind:inslot={profile.infobars[j]}
+								context={{ device: device.id, profile: profile.id, page: currentPageIndex, controller: "Infobar", position: j }}
+								bind:inslot={currentPage.infobars[j]}
 								on:dragover={handleDragOver}
 								on:drop={(event) => handleDrop(event, "Infobar", j)}
 								on:dragstart={(event) => handleDragStart(event, "Infobar", j)}
@@ -234,8 +243,8 @@
 					{/each}
 				{/if}
 				<Key
-					context={{ device: device.id, profile: profile.id, controller: "Keypad", position: device.rows * device.columns + i }}
-					bind:inslot={profile.keys[device.rows * device.columns + i]}
+					context={{ device: device.id, profile: profile.id, page: currentPageIndex, controller: "Keypad", position: device.rows * device.columns + i }}
+					bind:inslot={currentPage.keys[device.rows * device.columns + i]}
 					on:dragover={handleDragOver}
 					on:drop={(event) => handleDrop(event, "Keypad", device.rows * device.columns + i)}
 					on:dragstart={(event) => handleDragStart(event, "Keypad", device.rows * device.columns + i)}
@@ -248,6 +257,9 @@
 			{/each}
 		</div>
 	</div>
+	{#if !$inspectedParentAction && selectedDevice == device.id}
+		<PageBar {device} bind:profile bind:selectedPage />
+	{/if}
 {/key}
 
 <style>

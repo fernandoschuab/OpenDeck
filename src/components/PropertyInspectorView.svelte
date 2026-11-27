@@ -3,6 +3,7 @@
 	import type { DeviceInfo } from "$lib/DeviceInfo";
 	import type { Profile } from "$lib/Profile";
 
+	import { parseActionContext } from "$lib/Context";
 	import { t } from "$lib/i18n";
 	import { getWebserverUrl, getWebSocketPort } from "$lib/ports";
 	import { inspectedInstance } from "$lib/propertyInspector";
@@ -17,14 +18,15 @@
 
 	export let device: DeviceInfo;
 	export let profile: Profile;
+	export let selectedPage: number = 0;
 
 	async function iframeOnLoad(event: Event, instance: ActionInstance) {
 		const iframe = iframes[instance.context] ?? event.target;
-		const split = instance.context.split(".");
+		const parsed = parseActionContext(instance.context);
 
-		const position = parseInt(split[3]);
+		const position = parsed.position;
 		let coordinates: { row: number; column: number };
-		if (split[2] == "Encoder") {
+		if (parsed.controller == "Encoder") {
 			coordinates = { row: 0, column: position };
 		} else {
 			coordinates = { row: Math.floor(position / device.columns), column: position % device.columns };
@@ -44,13 +46,13 @@
 					JSON.stringify({
 						action: instance.action.uuid,
 						context: instance.context,
-						device: split[0],
+						device: parsed.device,
 						payload: {
 							settings: instance.settings,
 							coordinates,
-							controller: split[2],
+							controller: parsed.controller,
 							state: instance.current_state,
-							isInMultiAction: parseInt(split[4]) != 0,
+							isInMultiAction: parsed.index != 0,
 						},
 					}),
 				],
@@ -162,11 +164,24 @@
 	});
 
 	const nonNull = <T,>(o: T | null): o is T => o != null;
-	$: instances = profile.keys
-		.filter(nonNull)
-		.reduce((prev, current) => prev.concat(current.children ? [current, ...current.children] : current), [] as ActionInstance[])
-		.concat(profile.sliders.filter(nonNull))
-		.concat(profile.infobars.filter(nonNull));
+	$: activePage = profile.pages[selectedPage] ?? profile.pages[0];
+	$: instances = activePage
+		? activePage.keys
+				.filter(nonNull)
+				.reduce((prev, current) => prev.concat(current.children ? [current, ...current.children] : current), [] as ActionInstance[])
+				.concat(activePage.sliders.filter(nonNull))
+				.concat(activePage.infobars.filter(nonNull))
+		: [];
+	$: inspectedGotoPage =
+		typeof $inspectedInstance == "string"
+			? instances.find((i) => i.context == $inspectedInstance && i.action.uuid == "opendeck.gotopage")
+			: undefined;
+
+	async function updateGotoPage(instance: ActionInstance, pageIndex: number) {
+		const settings = { ...(instance.settings ?? {}), page: pageIndex };
+		instance.settings = settings;
+		await invoke("set_instance_settings", { context: instance.context, settings });
+	}
 
 	listen("plugin_reloaded", ({ payload }: { payload: string }) => {
 		for (const instance of instances) {
@@ -196,6 +211,21 @@
 	>
 		✕
 	</button>
+	{#if inspectedGotoPage}
+		<div class="flex flex-row items-center gap-3 p-4 text-sm text-neutral-200">
+			<label for="gotopage-select" class="font-medium text-neutral-300">{$t("goto_page.label")}</label>
+			<select
+				id="gotopage-select"
+				value={inspectedGotoPage.settings?.page ?? 0}
+				on:change={(e) => updateGotoPage(inspectedGotoPage, parseInt(e.currentTarget.value, 10))}
+				class="px-3 py-1.5 bg-neutral-900 text-neutral-200 border border-neutral-600 rounded-md"
+			>
+				{#each profile.pages as page, index}
+					<option value={index}>{page.name ? `${index + 1} · ${page.name}` : $t("goto_page.page_n", { n: index + 1 })}</option>
+				{/each}
+			</select>
+		</div>
+	{/if}
 	{#each instances as instance (instance.context)}
 		{#if instance.action.property_inspector}
 			<iframe

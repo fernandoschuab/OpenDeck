@@ -9,8 +9,25 @@ use std::time::Duration;
 
 use dashmap::DashMap;
 use serde::Serialize;
+use tauri::Manager;
 
 static KEY_DOWN_TARGETS: LazyLock<DashMap<(String, u8), Context>> = LazyLock::new(DashMap::new);
+
+fn resolve_native_page_target(uuid: &str, settings: &serde_json::Value, current_page: u8, page_count: usize) -> Option<Result<u8, ()>> {
+	match uuid {
+		"opendeck.nextpage" => Some(Ok(crate::events::frontend::profiles::wrap_page(current_page, 1, page_count))),
+		"opendeck.prevpage" => Some(Ok(crate::events::frontend::profiles::wrap_page(current_page, -1, page_count))),
+		"opendeck.gotopage" => {
+			let target = settings.get("page").and_then(|v| v.as_u64()).unwrap_or(0);
+			if target < page_count as u64 {
+				Some(Ok(target as u8))
+			} else {
+				Some(Err(()))
+			}
+		}
+		_ => None,
+	}
+}
 
 #[derive(Serialize)]
 struct KeyEvent {
@@ -24,9 +41,15 @@ struct KeyEvent {
 pub async fn key_down(device: &str, key: u8) -> Result<(), anyhow::Error> {
 	let mut locks = acquire_locks_mut().await;
 	let selected_profile = locks.device_stores.get_selected_profile(device)?;
+	let page_count = crate::shared::DEVICES
+		.get(device)
+		.and_then(|d| locks.profile_stores.get_profile_store(&d, &selected_profile).ok().map(|s| s.value.pages.len()))
+		.unwrap_or(1);
+	let selected_page = locks.device_stores.get_selected_page(device, &selected_profile, page_count)?;
 	let context = Context {
 		device: device.to_owned(),
 		profile: selected_profile.to_owned(),
+		page: selected_page,
 		controller: "Keypad".to_owned(),
 		position: key,
 	};
@@ -47,31 +70,53 @@ pub async fn key_down(device: &str, key: u8) -> Result<(), anyhow::Error> {
 		drop(locks);
 
 		for (i, child) in children.iter().enumerate() {
-			send_to_plugin(
-				&child.action.plugin,
-				&KeyEvent {
-					event: "keyDown",
-					action: child.action.uuid.clone(),
-					context: child.context.clone(),
-					device: child.context.device.clone(),
-					payload: GenericInstancePayload::new(child),
-				},
-			)
-			.await?;
+			if matches!(child.action.uuid.as_str(), "opendeck.nextpage" | "opendeck.prevpage" | "opendeck.gotopage") {
+				let mut locks = acquire_locks_mut().await;
+				let page_count = crate::shared::DEVICES
+					.get(device)
+					.and_then(|d| locks.profile_stores.get_profile_store(&d, &selected_profile).ok().map(|s| s.value.pages.len()))
+					.unwrap_or(1);
+				let current_page = locks.device_stores.get_selected_page(device, &selected_profile, page_count).unwrap_or(0);
+				drop(locks);
+				match resolve_native_page_target(&child.action.uuid, &child.settings, current_page, page_count) {
+					Some(Ok(target)) => {
+						let _ = crate::events::frontend::profiles::switch_page(device, target).await;
+					}
+					Some(Err(())) => {
+						if let Some(window) = crate::APP_HANDLE.get().and_then(|a| a.get_webview_window("main")) {
+							use tauri::Emitter;
+							let _ = window.emit("show_alert", child.context.clone());
+						}
+					}
+					None => {}
+				}
+			} else {
+				send_to_plugin(
+					&child.action.plugin,
+					&KeyEvent {
+						event: "keyDown",
+						action: child.action.uuid.clone(),
+						context: child.context.clone(),
+						device: child.context.device.clone(),
+						payload: GenericInstancePayload::new(child),
+					},
+				)
+				.await?;
 
-			tokio::time::sleep(Duration::from_millis(100)).await;
+				tokio::time::sleep(Duration::from_millis(100)).await;
 
-			send_to_plugin(
-				&child.action.plugin,
-				&KeyEvent {
-					event: "keyUp",
-					action: child.action.uuid.clone(),
-					context: child.context.clone(),
-					device: child.context.device.clone(),
-					payload: GenericInstancePayload::new(child),
-				},
-			)
-			.await?;
+				send_to_plugin(
+					&child.action.plugin,
+					&KeyEvent {
+						event: "keyUp",
+						action: child.action.uuid.clone(),
+						context: child.context.clone(),
+						device: child.context.device.clone(),
+						payload: GenericInstancePayload::new(child),
+					},
+				)
+				.await?;
+			}
 
 			let delay = delays.get(i).copied().unwrap_or(100);
 			if delay > 0 {
@@ -133,9 +178,15 @@ pub async fn key_down(device: &str, key: u8) -> Result<(), anyhow::Error> {
 pub async fn key_up(device: &str, key: u8) -> Result<(), anyhow::Error> {
 	let mut locks = acquire_locks_mut().await;
 	let selected_profile = locks.device_stores.get_selected_profile(device)?;
+	let page_count = crate::shared::DEVICES
+		.get(device)
+		.and_then(|d| locks.profile_stores.get_profile_store(&d, &selected_profile).ok().map(|s| s.value.pages.len()))
+		.unwrap_or(1);
+	let selected_page = locks.device_stores.get_selected_page(device, &selected_profile, page_count)?;
 	let context = Context {
 		device: device.to_owned(),
 		profile: selected_profile.to_owned(),
+		page: selected_page,
 		controller: "Keypad".to_owned(),
 		position: key,
 	};
@@ -151,6 +202,9 @@ pub async fn key_up(device: &str, key: u8) -> Result<(), anyhow::Error> {
 	let slot = get_slot_mut(&context, &mut locks).await?;
 	let Some(instance) = slot else { return Ok(()) };
 
+	let mut pending_page_switch: Option<Result<u8, ActionContext>> = None;
+	let instance_context = instance.context.clone();
+
 	if instance.action.uuid == "opendeck.toggleaction" {
 		let index = instance.current_state as usize;
 		let children = instance.children.as_ref().unwrap();
@@ -158,37 +212,63 @@ pub async fn key_up(device: &str, key: u8) -> Result<(), anyhow::Error> {
 			return Ok(());
 		}
 		let child = &children[index];
-		send_to_plugin(
-			&child.action.plugin,
-			&KeyEvent {
-				event: "keyUp",
-				action: child.action.uuid.clone(),
-				context: child.context.clone(),
-				device: child.context.device.clone(),
-				payload: GenericInstancePayload::new(child),
-			},
-		)
-		.await?;
+		if let Some(res) = resolve_native_page_target(&child.action.uuid, &child.settings, selected_page, page_count) {
+			pending_page_switch = Some(res.map_err(|_| child.context.clone()));
+		} else {
+			send_to_plugin(
+				&child.action.plugin,
+				&KeyEvent {
+					event: "keyUp",
+					action: child.action.uuid.clone(),
+					context: child.context.clone(),
+					device: child.context.device.clone(),
+					payload: GenericInstancePayload::new(child),
+				},
+			)
+			.await?;
+		}
 		instance.current_state = ((index + 1) % instance.children.as_ref().unwrap().len()) as u16;
 	} else if instance.action.uuid != "opendeck.multiaction" {
-		if instance.states.len() == 2 && !instance.action.disable_automatic_states {
-			instance.current_state = (instance.current_state + 1) % (instance.states.len() as u16);
+		if let Some(res) = resolve_native_page_target(&instance.action.uuid, &instance.settings, selected_page, page_count) {
+			pending_page_switch = Some(res.map_err(|_| instance.context.clone()));
+		} else {
+			if instance.states.len() == 2 && !instance.action.disable_automatic_states {
+				instance.current_state = (instance.current_state + 1) % (instance.states.len() as u16);
+			}
+			send_to_plugin(
+				&instance.action.plugin,
+				&KeyEvent {
+					event: "keyUp",
+					action: instance.action.uuid.clone(),
+					context: instance.context.clone(),
+					device: instance.context.device.clone(),
+					payload: GenericInstancePayload::new(instance),
+				},
+			)
+			.await?;
 		}
-		send_to_plugin(
-			&instance.action.plugin,
-			&KeyEvent {
-				event: "keyUp",
-				action: instance.action.uuid.clone(),
-				context: instance.context.clone(),
-				device: instance.context.device.clone(),
-				payload: GenericInstancePayload::new(instance),
-			},
-		)
-		.await?;
 	};
 
-	let _ = update_state(crate::APP_HANDLE.get().unwrap(), instance.context.clone(), &mut locks).await;
+	let _ = update_state(crate::APP_HANDLE.get().unwrap(), instance_context, &mut locks).await;
 	mark_profile_stale(device, &mut locks).await?;
+	drop(locks);
+
+	if let Some(result) = pending_page_switch {
+		match result {
+			Ok(target) => {
+				let _ = crate::events::frontend::profiles::switch_page(device, target).await;
+			}
+			Err(alert_ctx) => {
+				if let Some(window) = crate::APP_HANDLE.get().and_then(|a| {
+					use tauri::Manager;
+					a.get_webview_window("main")
+				}) {
+					use tauri::Emitter;
+					let _ = window.emit("show_alert", alert_ctx);
+				}
+			}
+		}
+	}
 
 	Ok(())
 }

@@ -35,6 +35,7 @@
 	getProfiles(device);
 
 	export let profile: Profile;
+	export let selectedPage: number = 0;
 	let switchSeq = 0;
 	export async function setProfile(id: string) {
 		if (!device || !id) return;
@@ -45,8 +46,10 @@
 		const seq = ++switchSeq;
 		await invoke("set_selected_profile", { device: device.id, id });
 		const selected: Profile = await invoke("get_selected_profile", { device: device.id });
+		const page: number = await invoke("get_selected_page", { device: device.id });
 		if (seq != switchSeq) return;
 		profile = selected;
+		selectedPage = page;
 
 		let folder = id.includes("/") ? id.split("/")[0] : "";
 		if (folders[folder]) {

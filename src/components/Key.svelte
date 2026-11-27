@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { ActionInstance } from "$lib/ActionInstance";
 	import type { ActionState } from "$lib/ActionState";
-	import type { Context } from "$lib/Context";
+	import { type Context, formatActionContext } from "$lib/Context";
 	import type { CopiedItem } from "$lib/propertyInspector";
 
 	import Clipboard from "phosphor-svelte/lib/Clipboard";
@@ -115,7 +115,7 @@
 		if (!$copiedItem || !context || !handlePaste) return;
 		await handlePaste($copiedItem, context);
 		await tick();
-		$inspectedInstance = `${context.device}.${context.profile}.${context.controller}.${context.position}.0`;
+		$inspectedInstance = formatActionContext(context, 0);
 	}
 
 	async function clear() {

@@ -1,0 +1,10 @@
+{"ts":"2026-11-27T19:44:45Z","action":"T001","status":"done","files":["static/next-page.svg","static/prev-page.svg","static/goto-page.svg","src-tauri/src/shared.rs"]}
+{"ts":"2026-11-27T19:44:45Z","action":"T002","status":"done","files":["src-tauri/src/events/outbound/will_appear.rs"]}
+{"ts":"2026-11-27T19:45:26Z","action":"T003","status":"done","files":["src-tauri/src/events/frontend/profiles.rs"]}
+{"ts":"2026-11-27T19:44:47Z","action":"T004","status":"done","files":["src-tauri/src/store/profiles.rs"]}
+{"ts":"2026-11-27T19:45:27Z","action":"T005","status":"done","files":["src-tauri/src/events/frontend/profiles.rs"]}
+{"ts":"2026-11-27T19:45:29Z","action":"T006","status":"done","files":["src-tauri/src/main.rs"]}
+{"ts":"2026-11-27T19:45:33Z","action":"T007","status":"done","files":["src-tauri/src/events/outbound/keypad.rs"]}
+{"ts":"2026-11-27T19:45:35Z","action":"T008","status":"done","files":["src-tauri/src/events/outbound/encoder.rs"]}
+{"ts":"2026-11-27T19:45:41Z","action":"T009","status":"done","files":["src-tauri/src/elgato.rs","src-tauri/src/events/inbound/devices.rs","src-tauri/src/events/inbound/mod.rs"]}
+{"ts":"2026-11-27T19:46:29Z","action":"T010","status":"done","files":["src-tauri/src/events/frontend/profiles.rs"]}

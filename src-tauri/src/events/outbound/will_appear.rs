@@ -12,6 +12,15 @@ struct AppearEvent {
 }
 
 pub async fn will_appear(instance: &ActionInstance) -> Result<(), anyhow::Error> {
+	if instance.action.plugin == "opendeck" {
+		if let Some(children) = &instance.children {
+			for child in children {
+				Box::pin(will_appear(child)).await?;
+			}
+		}
+		return Ok(());
+	}
+
 	send_to_plugin(
 		&instance.action.plugin,
 		&AppearEvent {
@@ -30,6 +39,18 @@ pub async fn will_appear(instance: &ActionInstance) -> Result<(), anyhow::Error>
 }
 
 pub async fn will_disappear(instance: &ActionInstance, clear_on_device: bool) -> Result<(), anyhow::Error> {
+	if instance.action.plugin == "opendeck" {
+		if let Some(children) = &instance.children {
+			for child in children {
+				Box::pin(will_disappear(child, false)).await?;
+			}
+		}
+		if clear_on_device && let Err(error) = crate::events::outbound::devices::update_image((&instance.context).into(), None).await {
+			log::warn!("Failed to clear device image: {}", error);
+		}
+		return Ok(());
+	}
+
 	send_to_plugin(
 		&instance.action.plugin,
 		&AppearEvent {

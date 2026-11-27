@@ -80,7 +80,7 @@ fn instance_images_dir(context: &ActionContext) -> std::path::PathBuf {
 		.join("images")
 		.join(&context.device)
 		.join(&context.profile)
-		.join(format!("{}.{}.{}", context.controller, context.position, context.index))
+		.join(format!("{}.{}.{}.{}", context.page, context.controller, context.position, context.index))
 }
 
 #[command]
@@ -246,6 +246,17 @@ pub async fn set_state(context: ActionContext, index: u16, state: ActionState) -
 }
 
 #[command]
+pub async fn set_instance_settings(context: ActionContext, settings: serde_json::Value) -> Result<(), Error> {
+	let mut locks = acquire_locks_mut().await;
+	let Some(instance) = get_instance_mut(&context, &mut locks).await? else {
+		return Ok(());
+	};
+	instance.settings = settings;
+	save_profile_now(&context.device, &mut locks).await?;
+	Ok(())
+}
+
+#[command]
 pub async fn set_child_delay(parent_context: ActionContext, index: usize, delay_ms: u64) -> Result<serde_json::Value, Error> {
 	let mut locks = acquire_locks_mut().await;
 	let Some(parent) = get_instance_mut(&parent_context, &mut locks).await? else {
@@ -275,8 +286,26 @@ pub async fn set_child_delay(parent_context: ActionContext, index: usize, delay_
 
 #[command]
 pub async fn update_image(context: Context, image: Option<String>) {
-	if Some(&context.profile) != crate::store::profiles::DEVICE_STORES.write().await.get_selected_profile(&context.device).ok().as_ref() {
-		return;
+	{
+		let mut locks = crate::store::profiles::acquire_locks_mut().await;
+		let Ok(selected_profile) = locks.device_stores.get_selected_profile(&context.device) else {
+			return;
+		};
+		if context.profile != selected_profile {
+			return;
+		}
+		let Some(device) = crate::shared::DEVICES.get(&context.device) else {
+			return;
+		};
+		let Ok(store) = locks.profile_stores.get_profile_store(&device, &selected_profile) else {
+			return;
+		};
+		let Ok(selected_page) = locks.device_stores.get_selected_page(&context.device, &selected_profile, store.value.pages.len()) else {
+			return;
+		};
+		if context.page != selected_page {
+			return;
+		}
 	}
 
 	if let Err(error) = crate::events::outbound::devices::update_image(context, image).await {

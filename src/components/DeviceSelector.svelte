@@ -3,6 +3,7 @@
 	import type { Profile } from "$lib/Profile";
 
 	import { t } from "$lib/i18n";
+	import { inspectedInstance, inspectedParentAction, openContextMenu } from "$lib/propertyInspector";
 	import { profileManager } from "$lib/singletons";
 
 	import { invoke } from "@tauri-apps/api/core";
@@ -12,6 +13,7 @@
 	export let devices: { [id: string]: DeviceInfo } = {};
 	export let value: string;
 	export let selectedProfiles: { [id: string]: Profile } = {};
+	export let selectedPages: { [id: string]: number } = {};
 
 	let registered: string[] = [];
 	$: {
@@ -22,6 +24,7 @@
 					let profile: Profile = await invoke("get_selected_profile", { device: device.id });
 					selectedProfiles[id] = profile;
 					await invoke("set_selected_profile", { device: id, id: profile.id });
+					selectedPages[id] = await invoke<number>("get_selected_page", { device: id });
 				})();
 				registered.push(id);
 			}
@@ -38,7 +41,18 @@
 		} else {
 			await invoke("set_selected_profile", { device: payload.device, id: payload.profile });
 			selectedProfiles[payload.device] = await invoke("get_selected_profile", { device: payload.device });
+			selectedPages[payload.device] = await invoke<number>("get_selected_page", { device: payload.device });
 		}
+	});
+
+	listen("page_changed", async ({ payload }: { payload: { device: string; profile: string; page: number } }) => {
+		if (selectedPages[payload.device] !== payload.page) {
+			$inspectedInstance = null;
+			$inspectedParentAction = null;
+			$openContextMenu = null;
+		}
+		selectedPages[payload.device] = payload.page;
+		selectedPages = selectedPages;
 	});
 
 	(async () => (devices = await invoke("get_devices")))();
@@ -53,7 +67,7 @@
 			const effectiveCols = Math.min(Math.max(devices[value].columns, devices[value].encoders, devices[value].touchpoints), 8);
 			const effectiveRows = Math.min(devices[value].rows + Math.min(devices[value].encoders, 1) + Math.min(devices[value].touchpoints, 1), 4);
 			const idealWidth = effectiveCols * 132 + 416;
-			const idealHeight = effectiveRows * 132 + 384 + (buildInfo?.split("</summary>")[0]?.includes("darwin") ? 28 : 0);
+			const idealHeight = effectiveRows * 132 + 432 + (buildInfo?.split("</summary>")[0]?.includes("darwin") ? 28 : 0);
 			(async () => {
 				const width = Math.min(idealWidth, screen.availWidth);
 				const height = Math.min(idealHeight, screen.availHeight);

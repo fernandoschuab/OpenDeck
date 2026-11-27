@@ -226,7 +226,16 @@ async fn init(device: AsyncStreamDeck, device_id: String) {
 					};
 					inbound::devices::touchscreen_press(touchscreen_press(position, x, y, true)).await
 				}
-				_ => Ok(()),
+				DeviceStateUpdate::TouchScreenSwipe(start, end) => {
+					inbound::devices::touchscreen_swipe(inbound::PayloadEvent {
+						payload: inbound::devices::TouchscreenSwipePayload {
+							device: device_id.clone(),
+							start,
+							end,
+						},
+					})
+					.await
+				}
 			} {
 				Ok(_) => (),
 				Err(error) => log::warn!("Failed to process device event {update:?}: {error}"),

@@ -1,0 +1,10 @@
+{"ts":"2026-11-27T19:47:16Z","action":"T001","status":"done","files":["src/lib/Context.ts","src/lib/Profile.ts"]}
+{"ts":"2026-11-27T19:47:46Z","action":"T002","status":"done","files":["translations/en.json","translations/pt_BR.json"]}
+{"ts":"2026-11-27T19:47:19Z","action":"T003","status":"done","files":["src-tauri/src/events/frontend/instances.rs","src-tauri/src/main.rs"]}
+{"ts":"2026-11-27T19:47:48Z","action":"T004","status":"done","files":["src/lib/Context.ts"]}
+{"ts":"2026-11-27T19:47:48Z","action":"T005","status":"done","files":["src/components/PageBar.svelte"]}
+{"ts":"2026-11-27T19:47:54Z","action":"T006","status":"done","files":["src/components/Key.svelte","src/components/ParentActionView.svelte"]}
+{"ts":"2026-11-27T19:48:27Z","action":"T007","status":"done","files":["src/components/DeviceView.svelte"]}
+{"ts":"2026-11-27T19:48:30Z","action":"T008","status":"done","files":["src/components/PropertyInspectorView.svelte"]}
+{"ts":"2026-11-27T19:48:37Z","action":"T009","status":"done","files":["src/routes/+page.svelte","src/components/DeviceSelector.svelte","src/components/ProfileManager.svelte"]}
+{"ts":"2026-11-27T19:49:10Z","action":"T010","status":"done","files":["src/components/PageBar.svelte"]}

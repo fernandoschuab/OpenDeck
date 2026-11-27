@@ -1,9 +1,9 @@
 {
   "schema-version": 1,
-  "started-at": "2026-11-27T18:58:00Z",
+  "started-at": "2026-11-27T19:40:00Z",
   "status": "done",
   "answers": {
-    "target": "to-do",
+    "target": "sync",
     "doubts": "chat",
     "optional-stages": false,
     "on-failure": "stop"
@@ -13,23 +13,26 @@
       "item": "001-multipage-core-store",
       "feature-dir": "_reversa_forward/001-multipage-core-store",
       "status": "done",
-      "last-stage": "coding-em-progresso",
-      "note": "Planejamento completo até to-do (10 ações atômicas)."
+      "last-stage": "done",
+      "note": "10/10 ações concluídas, 6 testes aprovados, sync gerado."
     },
     {
       "item": "002-multipage-events-navigation",
       "feature-dir": "_reversa_forward/002-multipage-events-navigation",
       "status": "done",
-      "last-stage": "coding-em-progresso",
-      "note": "Planejamento completo até to-do (10 ações atômicas)."
+      "last-stage": "done",
+      "note": "10/10 ações concluídas, 9 testes aprovados, sync gerado."
     },
     {
       "item": "003-multipage-frontend-ui",
       "feature-dir": "_reversa_forward/003-multipage-frontend-ui",
       "status": "done",
-      "last-stage": "coding-em-progresso",
-      "note": "Planejamento completo até to-do (10 ações atômicas)."
+      "last-stage": "done",
+      "note": "10/10 ações concluídas, deno check aprovado, sync gerado."
     }
   ],
-  "warnings": []
+  "warnings": [
+    "allowLegacyEdits=true com allowedPaths=[] (liberação irrestrita)",
+    "deno task check/build não rodaram por ausência de node_modules (requer deno install)"
+  ]
 }

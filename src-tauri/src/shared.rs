@@ -361,20 +361,25 @@ pub struct TriggerDescription {
 	pub touch: String,
 }
 
+pub const MAX_PAGES: usize = 10;
+
 /// Location metadata of a slot.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Context {
 	pub device: String,
 	pub profile: String,
+	#[serde(default)]
+	pub page: u8,
 	pub controller: String,
 	pub position: u8,
 }
 
 /// Information about the slot and index an instance is located in.
-#[derive(Clone, PartialEq, Eq, Hash, serde_with::SerializeDisplay, serde_with::DeserializeFromStr)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde_with::SerializeDisplay, serde_with::DeserializeFromStr)]
 pub struct ActionContext {
 	pub device: String,
 	pub profile: String,
+	pub page: u8,
 	pub controller: String,
 	pub position: u8,
 	pub index: u16,
@@ -382,7 +387,7 @@ pub struct ActionContext {
 
 impl std::fmt::Display for ActionContext {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		write!(f, "{}.{}.{}.{}.{}", self.device, self.profile, self.controller, self.position, self.index)
+		write!(f, "{}.{}.{}.{}.{}.{}", self.device, self.profile, self.page, self.controller, self.position, self.index)
 	}
 }
 
@@ -390,17 +395,28 @@ impl std::str::FromStr for ActionContext {
 	type Err = anyhow::Error;
 	fn from_str(s: &str) -> Result<Self, Self::Err> {
 		let segments: Vec<&str> = s.split('.').collect();
-		if segments.len() < 5 {
+		let len = segments.len();
+		if len < 5 {
 			return Err(anyhow::anyhow!("not enough segments"));
 		}
-		let device = segments[0].to_owned();
-		let profile = segments[1].to_owned();
-		let controller = segments[2].to_owned();
-		let position = u8::from_str(segments[3])?;
-		let index = u16::from_str(segments[4])?;
+		let index = u16::from_str(segments[len - 1])?;
+		let position = u8::from_str(segments[len - 2])?;
+		let controller = segments[len - 3].to_owned();
+		let (device, profile, page) = if len >= 6 {
+			let page = u8::from_str(segments[len - 4])?;
+			if page as usize >= MAX_PAGES {
+				bail!("page index out of bounds: {}", page);
+			}
+			let device = segments[0].to_owned();
+			let profile = segments[1..len - 4].join(".");
+			(device, profile, page)
+		} else {
+			(segments[0].to_owned(), segments[1].to_owned(), 0)
+		};
 		Ok(Self {
 			device,
 			profile,
+			page,
 			controller,
 			position,
 			index,
@@ -413,6 +429,7 @@ impl ActionContext {
 		Self {
 			device: context.device,
 			profile: context.profile,
+			page: context.page,
 			controller: context.controller,
 			position: context.position,
 			index,
@@ -425,6 +442,7 @@ impl From<ActionContext> for Context {
 		Self {
 			device: value.device,
 			profile: value.profile,
+			page: value.page,
 			controller: value.controller,
 			position: value.position,
 		}
@@ -448,13 +466,20 @@ pub struct ActionInstance {
 	pub children: Option<Vec<ActionInstance>>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Profile {
-	pub id: String,
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Page {
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub name: Option<String>,
 	pub keys: Vec<Option<ActionInstance>>,
 	pub sliders: Vec<Option<ActionInstance>>,
 	#[serde(default)]
 	pub infobars: Vec<Option<ActionInstance>>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Profile {
+	pub id: String,
+	pub pages: Vec<Page>,
 
 	#[serde(skip)]
 	pub stale: bool,
@@ -494,8 +519,85 @@ pub static CATEGORIES: LazyLock<RwLock<HashMap<String, Category>>> = LazyLock::n
 					}
 				))
 				.unwrap(),
+				serde_json::from_value(serde_json::json!(
+					{
+						"name": "Next Page",
+						"icon": "opendeck/next-page.svg",
+						"plugin": "opendeck",
+						"uuid": "opendeck.nextpage",
+						"tooltip": "Switch to the next page in this profile",
+						"controllers": [ "Keypad", "Encoder" ],
+						"states": [ { "image": "opendeck/next-page.svg" } ],
+						"supported_in_multi_actions": true
+					}
+				))
+				.unwrap(),
+				serde_json::from_value(serde_json::json!(
+					{
+						"name": "Previous Page",
+						"icon": "opendeck/prev-page.svg",
+						"plugin": "opendeck",
+						"uuid": "opendeck.prevpage",
+						"tooltip": "Switch to the previous page in this profile",
+						"controllers": [ "Keypad", "Encoder" ],
+						"states": [ { "image": "opendeck/prev-page.svg" } ],
+						"supported_in_multi_actions": true
+					}
+				))
+				.unwrap(),
+				serde_json::from_value(serde_json::json!(
+					{
+						"name": "Go to Page",
+						"icon": "opendeck/goto-page.svg",
+						"plugin": "opendeck",
+						"uuid": "opendeck.gotopage",
+						"tooltip": "Jump directly to a specific page",
+						"controllers": [ "Keypad", "Encoder" ],
+						"states": [ { "image": "opendeck/goto-page.svg" } ],
+						"supported_in_multi_actions": true
+					}
+				))
+				.unwrap(),
 			],
 		},
 	);
 	RwLock::new(hashmap)
 });
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::str::FromStr;
+
+	#[test]
+	fn action_context_display_and_parse_6_segments() {
+		let ctx = ActionContext {
+			device: "sd-123".to_owned(),
+			profile: "Work/Main".to_owned(),
+			page: 3,
+			controller: "Keypad".to_owned(),
+			position: 7,
+			index: 1,
+		};
+		let formatted = ctx.to_string();
+		assert_eq!(formatted, "sd-123.Work/Main.3.Keypad.7.1");
+		let parsed = ActionContext::from_str(&formatted).unwrap();
+		assert_eq!(parsed, ctx);
+	}
+
+	#[test]
+	fn action_context_parses_legacy_5_segments_as_page_0() {
+		let parsed = ActionContext::from_str("sd-123.Default.Keypad.4.0").unwrap();
+		assert_eq!(parsed.device, "sd-123");
+		assert_eq!(parsed.profile, "Default");
+		assert_eq!(parsed.page, 0);
+		assert_eq!(parsed.controller, "Keypad");
+		assert_eq!(parsed.position, 4);
+		assert_eq!(parsed.index, 0);
+	}
+
+	#[test]
+	fn action_context_rejects_page_out_of_bounds() {
+		assert!(ActionContext::from_str("sd-123.Default.10.Keypad.0.0").is_err());
+	}
+}

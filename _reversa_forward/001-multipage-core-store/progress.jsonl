@@ -1,0 +1,10 @@
+{"ts":"2026-11-27T19:40:35Z","action":"T001","status":"done","files":["src-tauri/src/shared.rs"]}
+{"ts":"2026-11-27T19:40:35Z","action":"T002","status":"done","files":["src-tauri/src/shared.rs"]}
+{"ts":"2026-11-27T19:40:35Z","action":"T003","status":"done","files":["src-tauri/src/store/simplified_profile.rs"]}
+{"ts":"2026-11-27T19:41:16Z","action":"T004","status":"done","files":["src-tauri/src/store/profiles.rs"]}
+{"ts":"2026-11-27T19:41:16Z","action":"T005","status":"done","files":["src-tauri/src/store/profiles.rs"]}
+{"ts":"2026-11-27T19:41:16Z","action":"T006","status":"done","files":["src-tauri/src/store/profiles.rs"]}
+{"ts":"2026-11-27T19:41:18Z","action":"T007","status":"done","files":["src-tauri/src/events/frontend/instances.rs"]}
+{"ts":"2026-11-27T19:41:21Z","action":"T008","status":"done","files":["src-tauri/src/events/frontend/profiles.rs","src-tauri/src/events/inbound/devices.rs"]}
+{"ts":"2026-11-27T19:41:27Z","action":"T009","status":"done","files":["src-tauri/src/events/outbound/keypad.rs","src-tauri/src/events/outbound/encoder.rs"]}
+{"ts":"2026-11-27T19:43:38Z","action":"T010","status":"done","files":["src-tauri/src/store/simplified_profile.rs"]}
