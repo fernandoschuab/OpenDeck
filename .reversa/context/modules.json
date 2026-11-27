@@ -1,0 +1,69 @@
+{
+  "generated_at": "2026-11-27T19:31:00Z",
+  "modules": [
+    {
+      "name": "shared_core",
+      "path": "src-tauri/src",
+      "purpose": "Tipos centrais de domínio, registro global de dispositivos/ações e bootstrap Tauri",
+      "primary_files": ["src-tauri/src/shared.rs", "src-tauri/src/main.rs"],
+      "dependencies": ["store", "events_frontend", "events_protocol", "plugins", "hardware_watchers"],
+      "complexity": "high"
+    },
+    {
+      "name": "store",
+      "path": "src-tauri/src/store",
+      "purpose": "Persistência JSON atômica, perfis portáteis e locks de estado",
+      "primary_files": ["src-tauri/src/store/mod.rs", "src-tauri/src/store/profiles.rs", "src-tauri/src/store/simplified_profile.rs"],
+      "dependencies": ["shared_core"],
+      "complexity": "high"
+    },
+    {
+      "name": "events_frontend",
+      "path": "src-tauri/src/events/frontend",
+      "purpose": "Comandos IPC Tauri para instâncias, perfis, plugins, PIs e configurações",
+      "primary_files": ["src-tauri/src/events/frontend/profiles.rs", "src-tauri/src/events/frontend/instances.rs"],
+      "dependencies": ["shared_core", "store", "events_protocol"],
+      "complexity": "medium"
+    },
+    {
+      "name": "events_protocol",
+      "path": "src-tauri/src/events",
+      "purpose": "Roteamento WebSocket compatível com Elgato SDK e OpenAction",
+      "primary_files": ["src-tauri/src/events/mod.rs", "src-tauri/src/events/inbound/mod.rs", "src-tauri/src/events/outbound/keypad.rs", "src-tauri/src/events/outbound/encoder.rs", "src-tauri/src/events/outbound/will_appear.rs"],
+      "dependencies": ["shared_core", "store"],
+      "complexity": "high"
+    },
+    {
+      "name": "plugins",
+      "path": "src-tauri/src/plugins",
+      "purpose": "Manifests, processos de plugins (Native/Node/Wine/Webview) e webserver estático",
+      "primary_files": ["src-tauri/src/plugins/mod.rs", "src-tauri/src/plugins/webserver.rs"],
+      "dependencies": ["shared_core", "events_protocol"],
+      "complexity": "high"
+    },
+    {
+      "name": "hardware_watchers",
+      "path": "src-tauri/src",
+      "purpose": "Comunicação USB HID Elgato, sleep, energia e troca automática por janela ativa",
+      "primary_files": ["src-tauri/src/elgato.rs", "src-tauri/src/application_watcher.rs", "src-tauri/src/device_sleep.rs", "src-tauri/src/encoder_layouts.rs"],
+      "dependencies": ["shared_core", "store", "events_protocol"],
+      "complexity": "high"
+    },
+    {
+      "name": "frontend_ui",
+      "path": "src",
+      "purpose": "UI SvelteKit, renderização canvas de teclas e iframes de Property Inspectors",
+      "primary_files": ["src/routes/+page.svelte", "src/components/DeviceView.svelte", "src/components/Key.svelte", "src/components/PropertyInspectorView.svelte", "src/components/ProfileManager.svelte"],
+      "dependencies": ["events_frontend"],
+      "complexity": "high"
+    },
+    {
+      "name": "starterpack_plugin",
+      "path": "plugins/com.amansprojects.starterpack.sdPlugin",
+      "purpose": "Plugin nativo padrão com ações de sistema e switchProfile",
+      "primary_files": ["plugins/com.amansprojects.starterpack.sdPlugin/src/main.rs", "plugins/com.amansprojects.starterpack.sdPlugin/src/switch_profile.rs"],
+      "dependencies": ["events_protocol"],
+      "complexity": "low"
+    }
+  ]
+}

@@ -5,19 +5,102 @@
   "chat_language": "pt-br",
   "doc_language": "Português",
   "answer_mode": "chat",
-  "doc_level": "completo",
+  "doc_level": "detalhado",
   "output_folder": "_reversa_sdd",
   "forward_folder": "_reversa_forward",
-  "phase": null,
-  "completed": [],
-  "pending": [
+  "phase": "concluido",
+  "completed": [
     "reconhecimento",
     "escavacao",
     "interpretacao",
     "geracao",
     "revisao"
   ],
-  "checkpoints": {},
+  "pending": [],
+  "checkpoints": {
+    "scout": {
+      "completed_at": "2026-11-27T19:30:00Z",
+      "files": [
+        "_reversa_sdd/inventory.md",
+        "_reversa_sdd/dependencies.md",
+        ".reversa/context/surface.json"
+      ]
+    },
+    "archaeologist": {
+      "completed_at": "2026-11-27T19:31:00Z",
+      "modules_analyzed": [
+        "shared_core",
+        "store",
+        "events_frontend",
+        "events_protocol",
+        "plugins",
+        "hardware_watchers",
+        "frontend_ui",
+        "starterpack_plugin"
+      ],
+      "modules_pending": [],
+      "files": [
+        "_reversa_sdd/code-analysis.md",
+        "_reversa_sdd/data-dictionary.md",
+        "_reversa_sdd/flowcharts/store.md",
+        "_reversa_sdd/flowcharts/events_protocol-key_press.md",
+        "_reversa_sdd/flowcharts/frontend_ui.md",
+        ".reversa/context/modules.json"
+      ]
+    },
+    "detective": {
+      "completed_at": "2026-11-27T19:33:00Z",
+      "files": [
+        "_reversa_sdd/domain.md",
+        "_reversa_sdd/state-machines.md",
+        "_reversa_sdd/permissions.md",
+        "_reversa_sdd/adrs/001-host-plugin-websocket-protocol.md",
+        "_reversa_sdd/adrs/002-atomic-portable-profile-store.md",
+        "_reversa_sdd/adrs/003-webview-canvas-rendering.md"
+      ]
+    },
+    "architect": {
+      "completed_at": "2026-11-27T19:33:00Z",
+      "files": [
+        "_reversa_sdd/architecture.md",
+        "_reversa_sdd/c4-context.md",
+        "_reversa_sdd/c4-containers.md",
+        "_reversa_sdd/c4-components.md",
+        "_reversa_sdd/erd-complete.md",
+        "_reversa_sdd/traceability/spec-impact-matrix.md"
+      ]
+    },
+    "writer": {
+      "completed_at": "2026-11-27T19:34:00Z",
+      "units": [
+        "gestao-de-perfis",
+        "execucao-de-acoes-e-plugins",
+        "controle-de-hardware-e-interface"
+      ],
+      "files": [
+        "_reversa_sdd/gestao-de-perfis/requirements.md",
+        "_reversa_sdd/gestao-de-perfis/design.md",
+        "_reversa_sdd/gestao-de-perfis/tasks.md",
+        "_reversa_sdd/execucao-de-acoes-e-plugins/requirements.md",
+        "_reversa_sdd/execucao-de-acoes-e-plugins/design.md",
+        "_reversa_sdd/execucao-de-acoes-e-plugins/tasks.md",
+        "_reversa_sdd/controle-de-hardware-e-interface/requirements.md",
+        "_reversa_sdd/controle-de-hardware-e-interface/design.md",
+        "_reversa_sdd/controle-de-hardware-e-interface/tasks.md",
+        "_reversa_sdd/traceability/code-spec-matrix.md",
+        "_reversa_sdd/user-stories/fluxo-principal.md"
+      ]
+    },
+    "reviewer": {
+      "completed_at": "2026-11-27T19:34:00Z",
+      "confidence_percent": 95.3,
+      "files": [
+        "_reversa_sdd/confidence-report.md",
+        "_reversa_sdd/gaps.md",
+        "_reversa_sdd/questions.md"
+      ]
+    }
+  },
   "engines": [
     "claude-code",
     "codex"

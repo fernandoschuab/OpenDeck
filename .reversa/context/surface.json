@@ -1,0 +1,64 @@
+{
+  "generated_at": "2026-11-27T19:30:00Z",
+  "project_root": "/home/fernando/OpenDeck",
+  "languages": [
+    { "name": "Rust", "extensions": [".rs"], "file_count": 45 },
+    { "name": "Svelte", "extensions": [".svelte"], "file_count": 17 },
+    { "name": "TypeScript", "extensions": [".ts"], "file_count": 16 }
+  ],
+  "primary_language": "Rust",
+  "frameworks": [
+    { "name": "Tauri", "version": "2.12", "source": "src-tauri/Cargo.toml" },
+    { "name": "SvelteKit", "version": "2.50", "source": "package.json" },
+    { "name": "Tailwind CSS", "version": "4.1", "source": "package.json" },
+    { "name": "elgato-streamdeck", "version": "0.14", "source": "src-tauri/Cargo.toml" }
+  ],
+  "package_manager": "deno",
+  "entry_points": [
+    { "path": "src-tauri/src/main.rs", "type": "app_entry" },
+    { "path": "src/routes/+page.svelte", "type": "ui_entry" },
+    { "path": "plugins/com.amansprojects.starterpack.sdPlugin/src/main.rs", "type": "plugin_entry" }
+  ],
+  "config_files": [
+    "deno.json",
+    "package.json",
+    "src-tauri/Cargo.toml",
+    "src-tauri/tauri.conf.json",
+    "tsconfig.json",
+    "svelte.config.ts",
+    "vite.config.ts"
+  ],
+  "ci_cd": [
+    ".github/workflows/publish.yml"
+  ],
+  "test_framework": "cargo test (sem arquivos de teste dedicados)",
+  "test_file_count": 0,
+  "modules": [
+    "shared_core",
+    "store",
+    "events_frontend",
+    "events_protocol",
+    "plugins",
+    "hardware_watchers",
+    "frontend_ui",
+    "starterpack_plugin"
+  ],
+  "total_files": 118,
+  "organization_suggestion": {
+    "granularity": "module",
+    "rationale": "Backend Rust e frontend Svelte organizados por módulos funcionais claros (store, events, plugins, components, lib).",
+    "signals": [
+      {
+        "type": "top_level_domain_folders",
+        "evidence": [
+          "src-tauri/src/store/",
+          "src-tauri/src/events/",
+          "src-tauri/src/plugins/",
+          "src/components/",
+          "src/lib/"
+        ]
+      }
+    ],
+    "features": []
+  }
+}
