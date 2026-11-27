@@ -1,0 +1,35 @@
+{
+  "schema-version": 1,
+  "started-at": "2026-11-27T18:58:00Z",
+  "status": "done",
+  "answers": {
+    "target": "to-do",
+    "doubts": "chat",
+    "optional-stages": false,
+    "on-failure": "stop"
+  },
+  "queue": [
+    {
+      "item": "001-multipage-core-store",
+      "feature-dir": "_reversa_forward/001-multipage-core-store",
+      "status": "done",
+      "last-stage": "coding-em-progresso",
+      "note": "Planejamento completo até to-do (10 ações atômicas)."
+    },
+    {
+      "item": "002-multipage-events-navigation",
+      "feature-dir": "_reversa_forward/002-multipage-events-navigation",
+      "status": "done",
+      "last-stage": "coding-em-progresso",
+      "note": "Planejamento completo até to-do (10 ações atômicas)."
+    },
+    {
+      "item": "003-multipage-frontend-ui",
+      "feature-dir": "_reversa_forward/003-multipage-frontend-ui",
+      "status": "done",
+      "last-stage": "coding-em-progresso",
+      "note": "Planejamento completo até to-do (10 ações atômicas)."
+    }
+  ],
+  "warnings": []
+}

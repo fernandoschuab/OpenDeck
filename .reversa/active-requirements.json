@@ -1,0 +1,46 @@
+{
+  "schema-version": 1,
+  "feature-dir": "_reversa_forward/003-multipage-frontend-ui",
+  "feature-id": "003",
+  "short-name": "multipage-frontend-ui",
+  "started-at": "2026-11-27T19:13:00Z",
+  "current-stage": "to-do",
+  "stages-completed": [
+    "requirements",
+    "clarify",
+    "plan",
+    "to-do"
+  ],
+  "paused-features": [
+    {
+      "feature-dir": "_reversa_forward/001-multipage-core-store",
+      "feature-id": "001",
+      "short-name": "multipage-core-store",
+      "started-at": "2026-11-27T18:59:00Z",
+      "current-stage": "to-do",
+      "stages-completed": [
+        "requirements",
+        "clarify",
+        "plan",
+        "to-do"
+      ],
+      "paused-at": "2026-11-27T19:03:00Z",
+      "paused-from-stage": "coding-em-progresso"
+    },
+    {
+      "feature-dir": "_reversa_forward/002-multipage-events-navigation",
+      "feature-id": "002",
+      "short-name": "multipage-events-navigation",
+      "started-at": "2026-11-27T19:03:00Z",
+      "current-stage": "to-do",
+      "stages-completed": [
+        "requirements",
+        "clarify",
+        "plan",
+        "to-do"
+      ],
+      "paused-at": "2026-11-27T19:13:00Z",
+      "paused-from-stage": "coding-em-progresso"
+    }
+  ]
+}
