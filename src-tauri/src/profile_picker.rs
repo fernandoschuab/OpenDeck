@@ -79,6 +79,13 @@ impl Choices {
 		let index = self.profiles.iter().position(|profile| profile == current).unwrap_or(0) as i64;
 		Some(&self.profiles[(index + i64::from(ticks)).rem_euclid(count) as usize])
 	}
+
+	fn neighbors(&self, current: &str) -> (Option<&str>, Option<&str>) {
+		if self.profiles.len() <= 1 {
+			return (None, None);
+		}
+		(self.rotate(current, -1), self.rotate(current, 1))
+	}
 }
 
 pub fn clear(device: &str) {
@@ -92,13 +99,14 @@ pub fn reset(context: &ActionContext) {
 pub fn rotate(context: &ActionContext, settings: &Value, stores: &mut DeviceStores, ticks: i16) -> Result<DynamicImage> {
 	let Some(choices) = Choices::read(context, settings, stores)? else {
 		reset(context);
-		return render_name(None);
+		return render_profiles(None, None, None);
 	};
 	let highlighted = choices.highlighted(context);
 	let Some(profile) = choices.rotate(highlighted, ticks) else {
-		return render_name(None);
+		return render_profiles(None, None, None);
 	};
-	let image = render_name(Some(profile))?;
+	let (previous, next) = choices.neighbors(profile);
+	let image = render_profiles(previous, Some(profile), next)?;
 	PREVIEWS.insert(
 		context.clone(),
 		Preview {
@@ -120,13 +128,22 @@ pub fn confirm(context: &ActionContext, settings: &Value, stores: &mut DeviceSto
 }
 
 pub fn render(context: &ActionContext, settings: &Value, stores: &mut DeviceStores) -> Result<DynamicImage> {
-	let choices = Choices::read(context, settings, stores)?;
-	render_name(choices.as_ref().map(|choices| choices.highlighted(context)))
+	let Some(choices) = Choices::read(context, settings, stores)? else {
+		return render_profiles(None, None, None);
+	};
+	let highlighted = choices.highlighted(context);
+	let (previous, next) = choices.neighbors(highlighted);
+	render_profiles(previous, Some(highlighted), next)
 }
 
-fn render_name(profile: Option<&str>) -> Result<DynamicImage> {
-	let label = profile.unwrap_or("—");
-	let (group, name) = label.rsplit_once('/').unwrap_or(("", label));
+fn profile_label(profile: &str) -> std::borrow::Cow<'_, str> {
+	match profile.rsplit_once('/') {
+		Some((group, name)) => format!("{name} · {group}").into(),
+		None => profile.into(),
+	}
+}
+
+fn render_profiles(previous: Option<&str>, current: Option<&str>, next: Option<&str>) -> Result<DynamicImage> {
 	let mut renderer = RENDERER.lock().map_err(|_| anyhow::anyhow!("profile picker renderer lock poisoned"))?;
 	if renderer.is_none() {
 		*renderer = Some(get_incremental_renderer(
@@ -135,7 +152,11 @@ fn render_name(profile: Option<&str>) -> Result<DynamicImage> {
 		)?);
 	}
 	let renderer = renderer.as_mut().unwrap();
-	renderer.set_feedback(serde_json::json!({ "group": group, "profile": name }))?;
+	renderer.set_feedback(serde_json::json!({
+		"previous": profile_label(previous.unwrap_or("")),
+		"profile": profile_label(current.unwrap_or("—")),
+		"next": profile_label(next.unwrap_or("")),
+	}))?;
 	Ok(DynamicImage::ImageRgba8(renderer.get_image()))
 }
 
@@ -183,12 +204,32 @@ mod tests {
 	}
 
 	#[test]
-	fn touch_strip_renderer_updates_name_and_group() {
-		let grouped = render_name(Some("Work/OBS")).unwrap().to_rgba8();
-		let plain = render_name(Some("OBS")).unwrap().to_rgba8();
-		let other = render_name(Some("Music")).unwrap().to_rgba8();
-		assert_eq!(plain.dimensions(), (200, 100));
-		assert_ne!(plain, grouped);
-		assert_ne!(plain, other);
+	fn neighbors_follow_the_dial_order_and_hide_when_only_one_profile_exists() {
+		let mut list = choices();
+		assert_eq!(list.neighbors("Default"), (Some("Work/Studio"), Some("Music")));
+		assert_eq!(list.neighbors("Work/OBS"), (Some("Music"), Some("Work/Studio")));
+		list.profiles.truncate(2);
+		assert_eq!(list.neighbors("Default"), (Some("Music"), Some("Music")));
+		list.profiles.truncate(1);
+		assert_eq!(list.neighbors("Default"), (None, None));
+	}
+
+	#[test]
+	fn strip_renders_three_rows_with_an_accent_and_clears_unused_rows() {
+		let grouped = render_profiles(Some("Music"), Some("Work/OBS"), Some("Studio")).unwrap().to_rgba8();
+		let plain = render_profiles(Some("Music"), Some("OBS"), Some("Studio")).unwrap().to_rgba8();
+		let single = render_profiles(None, Some("OBS"), None).unwrap().to_rgba8();
+		assert_eq!(grouped.dimensions(), (200, 100));
+		assert_ne!(grouped, plain);
+		let has_text = |image: &image::RgbaImage, start, end| image.enumerate_pixels().any(|(_, y, p)| y >= start && y < end && p.0[..3].iter().any(|&channel| channel > 80));
+		assert!(has_text(&grouped, 6, 28));
+		assert!(has_text(&grouped, 72, 94));
+		assert!(
+			grouped
+				.enumerate_pixels()
+				.any(|(_, y, image::Rgba([r, _, b, _]))| { (32..68).contains(&y) && *b > 180 && u16::from(*b) > u16::from(*r) + 40 })
+		);
+		assert!(!has_text(&single, 6, 28));
+		assert!(!has_text(&single, 72, 94));
 	}
 }
