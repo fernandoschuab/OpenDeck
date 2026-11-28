@@ -21,8 +21,6 @@ else
     RESET=""
 fi
 
-trap 'echo -e "${YELLOW}Need help? Join the Discord: ${BLUE}https://discord.gg/26Nf8rHvaj${RESET}"' EXIT
-
 msg_info() { echo -e "${BLUE}[*]${RESET} $*"; }
 msg_ok() { echo -e "${GREEN}[✓] $*${RESET}"; }
 msg_warn() { echo -e "${YELLOW}[!] $*${RESET}"; }
@@ -50,6 +48,84 @@ tty_stdin() {
     else
         "$@"
     fi
+}
+
+usage() {
+    cat <<'EOF'
+Usage: bash install_opendeck.sh [--local | --remote]
+
+  --local   Build the current checkout and install for your user.
+  --remote  Install a published package from your distribution, GitHub or Flathub.
+
+By default, running this script from its checkout installs locally.
+Running it from standard input installs a published package.
+EOF
+}
+
+install_local() {
+    local checkout="$1"
+    local prefix="$HOME/.local"
+    local applications="${XDG_DATA_HOME:-$prefix/share}/applications"
+    local build_dir="$checkout/src-tauri/target"
+    local binary="$prefix/bin/opendeck"
+    local resources="$prefix/lib/opendeck"
+    local icon="$resources/opendeck.png"
+    local launcher="$applications/opendeck.desktop"
+    local temp_binary temp_launcher exec_path icon_path
+
+    if [ "$(uname -s)" != "Linux" ]; then
+        msg_error "Local installation is supported on Linux"
+        return 1
+    fi
+    if ! has_cmd deno || ! has_cmd cargo; then
+        msg_error "Local installation requires Deno and Cargo"
+        return 1
+    fi
+
+    msg_info "Building OpenDeck from $checkout"
+    (
+        cd "$checkout"
+        if [ ! -x node_modules/.bin/tauri ] || [ ! -x node_modules/.bin/vite ]; then
+            deno install --frozen
+        fi
+        deno task tauri build --no-bundle
+    )
+    if [ ! -x "$build_dir/release/opendeck" ] || [ ! -d "$build_dir/plugins" ]; then
+        msg_error "Build output not found in $build_dir"
+        return 1
+    fi
+
+    install -d "$prefix/bin" "$resources/plugins" "$applications"
+    cp -a "$build_dir/plugins/." "$resources/plugins/"
+    install -m 644 "$checkout/src-tauri/icons/icon.png" "$icon"
+
+    # Replace the executable atomically, including when the previous build is running.
+    temp_binary="$(mktemp "$prefix/bin/.opendeck.XXXXXX")"
+    if ! install -m 755 "$build_dir/release/opendeck" "$temp_binary" || ! mv -fT "$temp_binary" "$binary"; then
+        rm -f "$temp_binary"
+        return 1
+    fi
+
+    # Quote Exec so that a space in the home directory does not split the path.
+    exec_path="$(printf '%s' "$binary" | sed 's/\\/\\\\/g; s/["`$]/\\&/g; s/%/%%/g; s/\\/\\\\/g')"
+    icon_path="$(printf '%s' "$icon" | sed 's/\\/\\\\/g')"
+    temp_launcher="$(mktemp "$applications/.opendeck.XXXXXX.desktop")"
+    cat > "$temp_launcher" <<EOF
+[Desktop Entry]
+Type=Application
+Name=OpenDeck
+Comment=Use stream controllers
+Exec="$exec_path"
+Icon=$icon_path
+Terminal=false
+Categories=Utility;
+EOF
+    if ! chmod 644 "$temp_launcher" || ! mv -fT "$temp_launcher" "$launcher"; then
+        rm -f "$temp_launcher"
+        return 1
+    fi
+    msg_ok "Installed local build at $binary"
+    msg_info "Launch OpenDeck from the applications menu or run $binary"
 }
 
 detect_family() {
@@ -277,6 +353,44 @@ install_node_if_needed() {
         msg_warn "Not installing Node.js"
     fi
 }
+
+if [ "$#" -gt 1 ]; then
+    usage >&2
+    exit 2
+fi
+
+mode="${1:-auto}"
+case "$mode" in
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    auto | --local | --remote) ;;
+    *)
+        msg_error "Unknown option: $mode"
+        usage >&2
+        exit 2
+        ;;
+esac
+
+checkout=""
+if [ "$mode" != "--remote" ]; then
+    if [ -n "${BASH_SOURCE[0]:-}" ]; then
+        checkout="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+    elif [ "$mode" = "--local" ]; then
+        checkout="$PWD"
+    fi
+    if [ -n "$checkout" ] && [ -f "$checkout/src-tauri/tauri.conf.json" ] && [ -f "$checkout/package.json" ]; then
+        install_local "$checkout"
+        exit 0
+    fi
+    if [ "$mode" = "--local" ]; then
+        msg_error "OpenDeck checkout not found. Run install_opendeck.sh from the checkout."
+        exit 1
+    fi
+fi
+
+trap 'echo -e "${YELLOW}Need help? Join the Discord: ${BLUE}https://discord.gg/26Nf8rHvaj${RESET}"' EXIT
 
 if [ -n "${OPENDECK_PKG_FAMILY:-}" ]; then
     PKG_FAMILY="$OPENDECK_PKG_FAMILY"

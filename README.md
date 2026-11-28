@@ -35,7 +35,9 @@ Special thanks go to the developers of [Tauri](https://github.com/tauri-apps/tau
 > curl -sSL https://raw.githubusercontent.com/nekename/OpenDeck/main/install_opendeck.sh | bash
 > ```
 >
-> The script installs OpenDeck from a released .deb or .rpm file, the AUR, or Flathub, appropriately, and also installs and reloads the appropriate udev subsystem rules. Additionally, you can choose to install Wine and/or Node.js from your distribution during the process.
+> This downloads a published package suitable for your distribution and sets up udev rules. It can also install Wine and Node.js for plugins.
+>
+> To use the source code in your checkout, run `bash install_opendeck.sh` there on Linux. It builds OpenDeck and installs it to `~/.local/bin/opendeck` with a launcher for your user. This mode uses your existing system dependencies and udev rules. Use `bash install_opendeck.sh --remote` to install a published package from the checkout.
 
 - Download the latest release from [GitHub Releases](https://github.com/nekename/OpenDeck/releases/latest).
   - You should avoid AppImage releases of OpenDeck as they tend to have problems (you should also just avoid AppImages in general).
