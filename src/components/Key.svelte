@@ -229,7 +229,12 @@
 
 	$: accessibleLabel =
 		folderBack ??
-		label + (slot ? ": " + (slot.action.uuid === FOLDER_ACTION ? $t("folders.folder") : slot.action.name) + (state?.show && (state?.text_override || state?.text) ? " - " + (state.text_override || state.text) : "") : "");
+		label +
+			(slot
+				? ": " +
+					(slot.action.uuid === FOLDER_ACTION ? $t("folders.folder") : slot.action.name) +
+					(state?.show && (state?.text_override || state?.text) ? " - " + (state.text_override || state.text) : "")
+				: "");
 </script>
 
 <div class="relative" style={`transform: scale(${(112 /* desired inner size */ / size) * scale});`}>

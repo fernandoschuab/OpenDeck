@@ -121,7 +121,11 @@
 				if (!(await ask($t("folders.delete_confirm", { name: folder.name }), { title: $t("folders.delete"), kind: "warning" }))) return false;
 				confirmedFolders.push(id);
 			}
-			const deletedId = await invoke<number | null>("remove_instance", { context: instance.context, confirmedFolders });
+			const deletedId = await invoke<number | null>("remove_instance", {
+				context: instance.context,
+				confirmedFolders,
+				expectedFolderKey: { folder: folderIdOf(instance) ?? null },
+			});
 			const array = slots(context);
 			if (array) {
 				array[context.position] = null;

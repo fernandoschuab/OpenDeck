@@ -134,7 +134,7 @@ pub async fn remove_plugin(app: AppHandle, id: String) -> Result<(), Error> {
 	drop(locks);
 
 	for context in all {
-		super::instances::remove_instance(context, None).await?;
+		super::instances::remove_instance(context, None, None).await?;
 	}
 
 	deactivate_plugin(&app, &id).await?;

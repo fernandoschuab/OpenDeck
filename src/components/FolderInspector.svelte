@@ -69,13 +69,7 @@
 		<form class="flex flex-wrap items-end gap-2" on:submit|preventDefault={rename}>
 			<label class="flex min-w-0 flex-col gap-1">
 				{$t("folders.name")}
-				<input
-					bind:value={name}
-					class="min-w-0 rounded-md border border-neutral-600 bg-neutral-900 px-2.5 py-1.5"
-					maxlength={80}
-					required
-					disabled={busy}
-				/>
+				<input bind:value={name} class="min-w-0 rounded-md border border-neutral-600 bg-neutral-900 px-2.5 py-1.5" maxlength={80} required disabled={busy} />
 			</label>
 			<button
 				type="submit"
@@ -84,12 +78,7 @@
 			>
 				{$t("folders.rename")}
 			</button>
-			<button
-				type="button"
-				class="rounded-md bg-neutral-700 px-2.5 py-1.5 hover:bg-neutral-600 disabled:opacity-50"
-				disabled={busy}
-				on:click={open}
-			>
+			<button type="button" class="rounded-md bg-neutral-700 px-2.5 py-1.5 hover:bg-neutral-600 disabled:opacity-50" disabled={busy} on:click={open}>
 				{$t("folders.open")}
 			</button>
 		</form>

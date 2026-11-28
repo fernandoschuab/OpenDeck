@@ -345,6 +345,7 @@ async fn edit_pages(device: &str, expected_profile: &str, expected_folder: Optio
 	if !reindex && let Some(page) = removed {
 		delete_page_images(device, &id, &page);
 	}
+	store.value.stale = false;
 	let profile = store.value.clone();
 	finish_folder_removal(device, &profile, current.folder, old_page.as_ref(), removed_folders, &mut locks).await?;
 	let target = profile.address_at(current.folder, new_index).unwrap();
@@ -402,9 +403,9 @@ fn folder_name(name: &str) -> Result<String, anyhow::Error> {
 pub async fn rename_folder(device: String, profile_id: String, folder: u32, name: String) -> Result<Profile, Error> {
 	let mut locks = acquire_locks_mut().await;
 	let name = folder_name(&name)?;
-	let (profile, ()) = update_profile(&device, &profile_id, &mut locks, |profile, _| {
+	let profile = update_profile(&device, &profile_id, &mut locks, |profile, _| {
 		profile.folders.get_mut(&folder).ok_or_else(|| anyhow::anyhow!("folder not found"))?.name = name;
-		Ok(())
+		Ok(profile.clone())
 	})?;
 	Ok(profile)
 }
@@ -418,7 +419,8 @@ pub async fn delete_folder(device: String, profile_id: String, folder: u32) -> R
 		if folder_keys::root_references(&profile.pages).contains(&folder) {
 			anyhow::bail!("delete the folder key to remove its folder");
 		}
-		profile.folders.remove(&folder).ok_or_else(|| anyhow::anyhow!("folder not found"))
+		let folder_contents = profile.folders.remove(&folder).ok_or_else(|| anyhow::anyhow!("folder not found"))?;
+		Ok((profile.clone(), folder_contents))
 	})?;
 	finish_folder_removal(&device, &profile, current.folder, old_page.as_ref(), vec![(folder, folder_contents)], &mut locks).await?;
 	Ok(profile)

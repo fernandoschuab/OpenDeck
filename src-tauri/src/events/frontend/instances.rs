@@ -201,14 +201,25 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool) 
 	Ok(Some(new.into()))
 }
 
+#[derive(serde::Deserialize)]
+pub struct ExpectedFolderKey {
+	folder: Option<u32>,
+}
+
 #[command]
-pub async fn remove_instance(context: ActionContext, confirmed_folders: Option<Vec<u32>>) -> Result<Option<u32>, Error> {
+pub async fn remove_instance(context: ActionContext, confirmed_folders: Option<Vec<u32>>, expected_folder_key: Option<ExpectedFolderKey>) -> Result<Option<u32>, Error> {
 	let mut locks = acquire_locks_mut().await;
 	let visible = is_active_context(&(&context).into(), &mut locks);
 	let slot = get_slot_mut(&(&context).into(), &mut locks).await?;
 	let Some(instance) = slot else {
 		return Ok(None);
 	};
+
+	if let Some(expected) = expected_folder_key
+		&& (instance.context != context || instance.action.uuid != crate::shared::OPEN_FOLDER || folder_keys::folder_id(instance) != expected.folder)
+	{
+		return Err(Error::new("the folder key changed before deletion".to_owned()));
+	}
 
 	if instance.context == context && instance.action.uuid == crate::shared::OPEN_FOLDER {
 		let instance = instance.clone();

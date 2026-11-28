@@ -80,9 +80,7 @@
 			if (pageHasActions(page)) {
 				const name = page.name ? `${index + 1} · ${page.name}` : `${index + 1}`;
 				const names = confirmedFolders.map((id) => profile.folders[id].name).join(", ");
-				const prompt = confirmedFolders.length
-					? $t("folders.delete_page_confirm", { name, folders: names })
-					: $t("page_bar.delete_confirm", { name });
+				const prompt = confirmedFolders.length ? $t("folders.delete_page_confirm", { name, folders: names }) : $t("page_bar.delete_confirm", { name });
 				if (!(await ask(prompt, { title: $t("page_bar.delete_title"), kind: "warning" }))) return;
 			}
 			clearSelection();

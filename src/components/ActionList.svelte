@@ -28,8 +28,11 @@
 			.sort((a, b) => (a[0] == PRODUCT_NAME ? -1 : b[0] == PRODUCT_NAME ? 1 : a[0].localeCompare(b[0])))
 			.map(([categoryName, { icon, actions }]): [string, { icon?: string; actions: Action[] }] => {
 				if (!categoryName.toLowerCase().includes(lowerCaseQuery)) {
-					actions = actions.filter((action) => action.name.toLowerCase().includes(lowerCaseQuery) ||
-						(action.uuid === FOLDER_ACTION && $t("folders.folder").toLowerCase().includes(lowerCaseQuery)));
+					actions = actions.filter(
+						(action) =>
+							action.name.toLowerCase().includes(lowerCaseQuery) ||
+							(action.uuid === FOLDER_ACTION && $t("folders.folder").toLowerCase().includes(lowerCaseQuery)),
+					);
 				}
 				return [categoryName, { icon, actions }];
 			})

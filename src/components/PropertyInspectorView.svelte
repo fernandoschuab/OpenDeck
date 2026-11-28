@@ -176,16 +176,13 @@
 				.concat(activePage.infobars.filter(nonNull))
 		: [];
 	$: inspectedGotoPage =
-		typeof $inspectedInstance == "string"
-			? instances.find((i) => i.context == $inspectedInstance && i.action.uuid == "opendeck.gotopage")
-			: undefined;
+		typeof $inspectedInstance == "string" ? instances.find((i) => i.context == $inspectedInstance && i.action.uuid == "opendeck.gotopage") : undefined;
 
-	$: inspectedOpenFolder = typeof $inspectedInstance === "string"
-		? instances.find((instance) => instance.context === $inspectedInstance && instance.action.uuid === FOLDER_ACTION)
-		: undefined;
-	$: gotoTarget = selectedFolder === undefined
-		? inspectedGotoPage?.settings?.page ?? 0
-		: inspectedGotoPage?.settings?.pageId ?? pages[0]?.id;
+	$: inspectedOpenFolder =
+		typeof $inspectedInstance === "string"
+			? instances.find((instance) => instance.context === $inspectedInstance && instance.action.uuid === FOLDER_ACTION)
+			: undefined;
+	$: gotoTarget = selectedFolder === undefined ? (inspectedGotoPage?.settings?.page ?? 0) : (inspectedGotoPage?.settings?.pageId ?? pages[0]?.id);
 	let settingsError = "";
 	$: if ($inspectedInstance) settingsError = "";
 

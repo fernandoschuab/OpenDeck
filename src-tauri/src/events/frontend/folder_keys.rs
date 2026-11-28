@@ -53,7 +53,7 @@ pub fn remove_unreferenced(profile: &mut Profile, candidates: BTreeSet<u32>, con
 	Ok(to_remove.into_iter().filter_map(|id| profile.folders.remove(&id).map(|folder| (id, folder))).collect())
 }
 
-pub(super) fn update_profile<T>(device: &str, profile_id: &str, locks: &mut LocksMut<'_>, edit: impl FnOnce(&mut Profile, &DeviceInfo) -> Result<T>) -> Result<(Profile, T)> {
+pub(super) fn update_profile<T>(device: &str, profile_id: &str, locks: &mut LocksMut<'_>, edit: impl FnOnce(&mut Profile, &DeviceInfo) -> Result<T>) -> Result<T> {
 	let dev = DEVICES.get(device).ok_or_else(|| anyhow!("device not found"))?.clone();
 	if locks.device_stores.get_selected_profile(device)? != profile_id {
 		bail!("the active profile has changed");
@@ -67,7 +67,7 @@ pub(super) fn update_profile<T>(device: &str, profile_id: &str, locks: &mut Lock
 	match result {
 		Ok(result) => {
 			store.value.stale = false;
-			Ok((store.value.clone(), result))
+			Ok(result)
 		}
 		Err(error) => {
 			store.value = backup;
@@ -78,9 +78,8 @@ pub(super) fn update_profile<T>(device: &str, profile_id: &str, locks: &mut Lock
 
 fn next_folder_id(profile: &mut Profile) -> Result<u32> {
 	let mut id = profile.next_folder_id;
-	// Files from older installations or manual edits can have a stale counter.
-	while profile.folders.contains_key(&id) {
-		id = id.checked_add(1).ok_or_else(|| anyhow!("folder IDs exhausted"))?;
+	if let Some((&last, _)) = profile.folders.last_key_value() {
+		id = id.max(last.checked_add(1).ok_or_else(|| anyhow!("folder IDs exhausted"))?);
 	}
 	profile.next_folder_id = id.checked_add(1).ok_or_else(|| anyhow!("folder IDs exhausted"))?;
 	Ok(id)
@@ -118,7 +117,7 @@ fn root_key<'a>(profile: &'a mut Profile, context: &Context) -> Result<&'a mut O
 
 pub fn create(locks: &mut LocksMut<'_>, context: Context, action: Action, name: Option<&str>) -> Result<InstanceEdit> {
 	let name = name.map(str::trim).filter(|name| !name.is_empty() && name.chars().count() <= 80).unwrap_or("Folder").to_owned();
-	let (_, edit) = update_profile(&context.device, &context.profile, locks, |profile, dev| {
+	let edit = update_profile(&context.device, &context.profile, locks, |profile, dev| {
 		empty_key(profile, &context)?;
 		let id = next_folder_id(profile)?;
 		let folder = default_folder(dev, name);
@@ -146,7 +145,7 @@ pub fn move_or_copy(locks: &mut LocksMut<'_>, instance: ActionInstance, source: 
 	}
 	let image_root = config_dir().join("images").join(&source.device).join(&source.profile);
 	let mut images = ImageCopies::default();
-	let (_, edit) = update_profile(&source.device, &source.profile, locks, |profile, dev| {
+	let edit = update_profile(&source.device, &source.profile, locks, |profile, dev| {
 		empty_key(profile, destination)?;
 		let new_context = ActionContext::from_context(destination.clone(), 0);
 		let mut copied_key = instance.clone();
@@ -159,7 +158,11 @@ pub fn move_or_copy(locks: &mut LocksMut<'_>, instance: ActionInstance, source: 
 			let id = next_folder_id(profile)?;
 			let folder = duplicate_folder(original, id, &image_root, &mut images)?;
 			profile.folders.insert(id, folder.clone());
-			copied_key.settings = serde_json::json!({ "folder": id });
+			if let Some(settings) = copied_key.settings.as_object_mut() {
+				settings.insert("folder".to_owned(), id.into());
+			} else {
+				copied_key.settings = serde_json::json!({ "folder": id });
+			}
 			Some(FolderEntry { id, folder })
 		} else {
 			*root_key(profile, source)? = None;
@@ -207,7 +210,8 @@ pub async fn remove(locks: &mut LocksMut<'_>, instance: ActionInstance, confirme
 	let visible = profile.id == context.profile && active == context.address();
 	let (profile, removed) = update_profile(&context.device, &context.profile, locks, |profile, _| {
 		*root_key(profile, &context)? = None;
-		remove_unreferenced(profile, folder_id(&instance).into_iter().collect(), confirmed_ids)
+		let removed = remove_unreferenced(profile, folder_id(&instance).into_iter().collect(), confirmed_ids)?;
+		Ok((profile.clone(), removed))
 	})?;
 	let deleted_id = removed.first().map(|(id, _)| *id);
 	let _ = crate::events::outbound::will_appear::will_disappear(&instance, visible).await;
@@ -249,10 +253,18 @@ impl ImageCopies {
 	fn relocate_instance(&mut self, root: &Path, instance: &mut ActionInstance, destination: ActionContext) -> Result<()> {
 		let old_dir = root.join(image_directory_name(&instance.context));
 		let new_dir = root.join(image_directory_name(&destination));
-		if old_dir.try_exists()? {
+		let has_saved_images = old_dir.try_exists()?;
+		let has_inline_images = instance
+			.states
+			.iter()
+			.any(|state| state.image.starts_with("data:") || state.image_override.as_deref().is_some_and(|image| image.starts_with("data:")));
+		if has_saved_images || has_inline_images {
+			fs::create_dir_all(root)?;
 			fs::create_dir(&new_dir).with_context(|| format!("creating {}", new_dir.display()))?;
 			self.created.push(new_dir.clone());
-			copy_dir(&old_dir, &new_dir)?;
+			if has_saved_images {
+				copy_dir(&old_dir, &new_dir)?;
+			}
 		}
 		for state in &mut instance.states {
 			for image in std::iter::once(&mut state.image).chain(state.image_override.iter_mut()) {
@@ -282,5 +294,154 @@ impl Drop for ImageCopies {
 				remove_image_dir(dir);
 			}
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn action(uuid: &str, folder: Option<u32>, page: u32, position: u8) -> ActionInstance {
+		let action: Action = serde_json::from_value(serde_json::json!({
+			"name": "Test",
+			"uuid": uuid,
+			"plugin": "opendeck",
+			"states": [{}],
+		}))
+		.unwrap();
+		ActionInstance {
+			context: ActionContext {
+				device: "sd-test".to_owned(),
+				profile: "Default".to_owned(),
+				folder,
+				page,
+				controller: "Keypad".to_owned(),
+				position,
+				index: 0,
+			},
+			states: action.states.clone(),
+			action,
+			current_state: 0,
+			settings: serde_json::json!({}),
+			children: None,
+		}
+	}
+
+	fn folder(name: &str, page: Page) -> Folder {
+		Folder {
+			name: name.to_owned(),
+			pages: vec![page],
+			next_page_id: 8,
+		}
+	}
+
+	#[test]
+	fn duplicate_names_and_stale_counter_do_not_reuse_folder_ids() {
+		let empty = folder("Folder", Page::default());
+		let mut profile = Profile {
+			folders: [(0, empty.clone()), (5, empty.clone())].into(),
+			..Default::default()
+		};
+		let new_id = next_folder_id(&mut profile).unwrap();
+		assert_eq!(new_id, 6);
+		profile.folders.insert(new_id, empty);
+		assert_eq!(profile.folders.len(), 3);
+		profile.folders.remove(&new_id);
+		assert_eq!(next_folder_id(&mut profile).unwrap(), 7);
+	}
+
+	#[test]
+	fn deleting_a_reference_preserves_shared_and_unlinked_folders() {
+		let mut key = action(OPEN_FOLDER, None, 0, 1);
+		key.settings = serde_json::json!({ "folder": 0 });
+		let filled = folder(
+			"Work",
+			Page {
+				id: Some(0),
+				keys: vec![None, Some(action("opendeck.gotopage", Some(0), 0, 1))],
+				..Default::default()
+			},
+		);
+		let empty = folder("Legacy", Page::default());
+		let mut profile = Profile {
+			pages: vec![Page {
+				keys: vec![None, Some(key)],
+				..Default::default()
+			}],
+			folders: [(0, filled), (1, empty.clone()), (2, empty)].into(),
+			..Default::default()
+		};
+		assert!(remove_unreferenced(&mut profile, [0].into(), &[]).unwrap().is_empty());
+		profile.pages[0].keys[1] = None;
+		assert!(remove_unreferenced(&mut profile, [0, 2].into(), &[1]).is_err());
+		assert_eq!(profile.folders.len(), 3);
+		let removed = remove_unreferenced(&mut profile, [0, 2].into(), &[0]).unwrap();
+		assert_eq!(removed.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [0, 2]);
+		assert_eq!(profile.folders.keys().copied().collect::<Vec<_>>(), [1]);
+	}
+
+	struct TestDir(PathBuf);
+
+	impl TestDir {
+		fn new() -> Self {
+			let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+			let path = std::env::temp_dir().join(format!("opendeck-folder-copy-{}-{stamp}", std::process::id()));
+			fs::create_dir(&path).unwrap();
+			Self(path)
+		}
+	}
+
+	impl Drop for TestDir {
+		fn drop(&mut self) {
+			remove_image_dir(&self.0);
+		}
+	}
+
+	#[test]
+	fn copying_retains_page_targets_settings_and_independent_images() {
+		let dir = TestDir::new();
+		let root = &dir.0;
+		let mut parent = action("opendeck.multiaction", Some(3), 7, 1);
+		let mut child = action("opendeck.gotopage", Some(3), 7, 1);
+		child.context.index = 2;
+		child.settings = serde_json::json!({ "pageId": 7 });
+		let child_dir = root.join(image_directory_name(&child.context));
+		fs::create_dir(&child_dir).unwrap();
+		let source_image = child_dir.join("0-user.png");
+		fs::write(&source_image, b"original").unwrap();
+		child.states[0].image_override = Some(source_image.to_string_lossy().into_owned());
+		parent.children = Some(vec![child]);
+		let original = folder(
+			"Music",
+			Page {
+				id: Some(7),
+				keys: vec![None, Some(parent)],
+				..Default::default()
+			},
+		);
+		let destination = {
+			let mut staged = ImageCopies::default();
+			let copy = duplicate_folder(original.clone(), 4, root, &mut staged).unwrap();
+			assert_eq!(copy.pages[0].id, Some(7));
+			assert_eq!(copy.next_page_id, 8);
+			let parent = copy.pages[0].keys[1].as_ref().unwrap();
+			let child = &parent.children.as_ref().unwrap()[0];
+			assert_eq!(parent.context.folder, Some(4));
+			assert_eq!(child.context.folder, Some(4));
+			assert_eq!(child.context.index, 2);
+			assert_eq!(child.settings["pageId"], 7);
+			let destination = PathBuf::from(child.states[0].image_override.as_ref().unwrap());
+			assert_ne!(destination, source_image);
+			assert_eq!(fs::read(&destination).unwrap(), b"original");
+			destination
+		};
+		assert!(!destination.exists());
+		assert_eq!(fs::read(&source_image).unwrap(), b"original");
+		let mut staged = ImageCopies::default();
+		duplicate_folder(original, 4, root, &mut staged).unwrap();
+		staged.committed = true;
+		drop(staged);
+		fs::write(destination, b"copy").unwrap();
+		assert_eq!(fs::read(source_image).unwrap(), b"original");
 	}
 }
