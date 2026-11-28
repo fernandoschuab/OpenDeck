@@ -1,7 +1,7 @@
 {
   "schema-version": 1,
   "started-at": "2026-11-28T16:09:15.023012+00:00",
-  "status": "running",
+  "status": "done",
   "answers": {
     "target": "sync",
     "doubts": "file",
@@ -12,11 +12,13 @@
     {
       "item": "006-switch-profile-wheel",
       "feature-dir": "_reversa_forward/006-switch-profile-wheel",
-      "status": "running",
-      "last-stage": "coding-em-progresso"
+      "status": "done",
+      "last-stage": "done",
+      "note": "5/5 ações concluídas, 18 testes Rust, check/build Deno e editor com IPC simulado aprovados."
     }
   ],
   "warnings": [
-    "allowLegacyEdits=true com allowedPaths=[]"
+    "allowLegacyEdits=true com allowedPaths=[]",
+    "Giro e pressão em hardware físico pendentes. Build passou com avisos do bundler."
   ]
 }

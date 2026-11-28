@@ -7,8 +7,10 @@
   "stages-completed": [
     "requirements",
     "plan",
-    "to-do"
+    "to-do",
+    "coding",
+    "sync"
   ],
   "paused-features": [],
-  "current-stage": "coding-em-progresso"
+  "current-stage": "done"
 }
