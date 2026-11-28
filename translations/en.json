@@ -164,11 +164,9 @@
 	"settings.statistics": "Contribute statistics:",
 	"settings.updatecheck": "Check for updates:",
 	"page_bar.error": "Page operation failed. Try again.",
-	"folders.manage": "Folders",
+	"folders.manage": "Unlinked folders",
 	"folders.folder": "Folder",
-	"folders.new": "New folder",
 	"folders.name": "Folder name",
-	"folders.create": "Create",
 	"folders.rename": "Rename",
 	"folders.open": "Open",
 	"folders.delete": "Delete folder",
@@ -177,6 +175,8 @@
 	"folders.error": "Folder operation failed. Try again.",
 	"folders.target": "Folder to open",
 	"folders.choose": "Choose a folder",
-	"folders.empty": "Create a folder from Folders, then select it here.",
+	"folders.legacy_unlinked": "This shortcut has no folder. Replace it with Folder from the action list.",
+	"folders.delete_page_confirm": "Delete page {{name}} and its actions? This also deletes these folders and all their pages: {{folders}}.",
+	"folders.action_tooltip": "Create a folder on a key",
 	"folders.missing_page": "Page unavailable"
 }

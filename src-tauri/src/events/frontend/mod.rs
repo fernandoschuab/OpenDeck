@@ -1,3 +1,4 @@
+mod folder_keys;
 pub mod instances;
 pub mod plugins;
 pub mod profiles;

@@ -1,7 +1,7 @@
 {
   "schema-version": 1,
-  "started-at": "2026-11-28T14:14:39.170916+00:00",
-  "status": "done",
+  "started-at": "2026-11-28T15:13:51.765249+00:00",
+  "status": "running",
   "answers": {
     "target": "sync",
     "doubts": "file",
@@ -10,15 +10,13 @@
   },
   "queue": [
     {
-      "item": "004-pastas-multipagina",
-      "feature-dir": "_reversa_forward/004-pastas-multipagina",
-      "status": "done",
-      "last-stage": "done",
-      "note": "5/5 ações concluídas, 12 testes Rust, check/build Deno e editor com IPC simulado aprovados."
+      "item": "005-pasta-direta",
+      "feature-dir": "_reversa_forward/005-pasta-direta",
+      "status": "running",
+      "last-stage": "coding-em-progresso"
     }
   ],
   "warnings": [
-    "allowLegacyEdits=true com allowedPaths=[]",
-    "Validação em hardware físico pendente. Build passou com avisos do bundler."
+    "allowLegacyEdits=true com allowedPaths=[]"
   ]
 }

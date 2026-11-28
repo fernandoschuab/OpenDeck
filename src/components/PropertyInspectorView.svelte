@@ -1,8 +1,9 @@
 <script lang="ts">
 	import type { ActionInstance } from "$lib/ActionInstance";
 	import type { DeviceInfo } from "$lib/DeviceInfo";
-	import { pagesIn, type Profile } from "$lib/Profile";
+	import { FOLDER_ACTION, pagesIn, type Profile } from "$lib/Profile";
 
+	import FolderInspector from "./FolderInspector.svelte";
 	import { parseActionContext } from "$lib/Context";
 	import { t } from "$lib/i18n";
 	import { getWebserverUrl, getWebSocketPort } from "$lib/ports";
@@ -180,7 +181,7 @@
 			: undefined;
 
 	$: inspectedOpenFolder = typeof $inspectedInstance === "string"
-		? instances.find((instance) => instance.context === $inspectedInstance && instance.action.uuid === "opendeck.openfolder")
+		? instances.find((instance) => instance.context === $inspectedInstance && instance.action.uuid === FOLDER_ACTION)
 		: undefined;
 	$: gotoTarget = selectedFolder === undefined
 		? inspectedGotoPage?.settings?.page ?? 0
@@ -248,23 +249,9 @@
 		</div>
 	{/if}
 	{#if inspectedOpenFolder}
-		<div class="flex flex-wrap items-center gap-3 p-4 text-sm text-neutral-200">
-			<label for="folder-target" class="font-medium text-neutral-300">{$t("folders.target")}</label>
-			<select
-				id="folder-target"
-				value={inspectedOpenFolder.settings?.folder ?? ""}
-				on:change={(event) => updateSettings(inspectedOpenFolder, "folder", event.currentTarget.value === "" ? null : Number(event.currentTarget.value))}
-				class="min-w-0 max-w-full rounded-md border border-neutral-600 bg-neutral-900 px-3 py-1.5"
-			>
-				<option value="">{$t("folders.choose")}</option>
-				{#each Object.entries(profile.folders) as [id, folder] (id)}
-					<option value={Number(id)}>{folder.name}</option>
-				{/each}
-			</select>
-			{#if Object.keys(profile.folders).length === 0}
-				<p class="w-full text-neutral-300">{$t("folders.empty")}</p>
-			{/if}
-		</div>
+		{#key inspectedOpenFolder.context}
+			<FolderInspector {device} bind:profile instance={inspectedOpenFolder} />
+		{/key}
 	{/if}
 	{#if settingsError}
 		<p role="alert" class="px-4 text-sm text-red-300">{settingsError}</p>

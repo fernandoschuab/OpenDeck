@@ -1,16 +1,14 @@
 {
   "schema-version": 1,
-  "feature-dir": "_reversa_forward/004-pastas-multipagina",
-  "feature-id": "004",
-  "short-name": "pastas-multipagina",
-  "started-at": "2026-11-28T14:14:39.170916+00:00",
-  "current-stage": "done",
+  "feature-dir": "_reversa_forward/005-pasta-direta",
+  "feature-id": "005",
+  "short-name": "pasta-direta",
+  "started-at": "2026-11-28T15:13:51.765249+00:00",
   "stages-completed": [
     "requirements",
     "plan",
-    "to-do",
-    "coding",
-    "sync"
+    "to-do"
   ],
-  "paused-features": []
+  "paused-features": [],
+  "current-stage": "coding-em-progresso"
 }

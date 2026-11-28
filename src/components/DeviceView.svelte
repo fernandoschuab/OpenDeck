@@ -1,8 +1,9 @@
 <script lang="ts">
+	import type { Action } from "$lib/Action";
 	import type { ActionInstance } from "$lib/ActionInstance";
 	import type { Context } from "$lib/Context";
 	import type { DeviceInfo } from "$lib/DeviceInfo";
-	import { pageAt, pagesIn, type Profile } from "$lib/Profile";
+	import { FOLDER_ACTION, folderIdOf, foldersRemovedWithKeys, pageAt, pageHasActions, pagesIn, type InstanceEdit, type Profile } from "$lib/Profile";
 	import type { CopiedItem } from "$lib/propertyInspector";
 
 	import FolderBar from "./FolderBar.svelte";
@@ -13,6 +14,7 @@
 	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
 
 	import { invoke } from "@tauri-apps/api/core";
+	import { ask } from "@tauri-apps/plugin-dialog";
 
 	export let device: DeviceInfo;
 	export let profile: Profile;
@@ -39,53 +41,98 @@
 		else if (event.dataTransfer.types.includes("controller")) event.dataTransfer.dropEffect = "move";
 	}
 
-	async function handleDrop({ dataTransfer }: DragEvent, controller: string, position: number) {
-		const context: Context = { ...location, controller, position };
-		let array = controller == "Encoder" ? currentPage.sliders : controller == "Infobar" ? currentPage.infobars : currentPage.keys;
-		if (dataTransfer?.getData("action")) {
-			let action = JSON.parse(dataTransfer?.getData("action"));
-			if (array[position] || (selectedFolder !== undefined && action.uuid === "opendeck.openfolder")) {
-				return;
-			}
-			array[position] = await invoke("create_instance", { context, action });
+	let editError = "";
+	$: if (profile.id) editError = "";
+
+	function slots(context: Context) {
+		if (context.device !== device.id || context.profile !== profile.id) return;
+		const page = pageAt(profile, context);
+		return context.controller === "Encoder" ? page?.sliders : context.controller === "Infobar" ? page?.infobars : page?.keys;
+	}
+
+	function applyEdit(context: Context, edit: InstanceEdit) {
+		const array = slots(context);
+		if (!array) return false;
+		array[context.position] = edit.instance;
+		if (edit.folder) profile.folders[edit.folder.id] = edit.folder.folder;
+		profile = profile;
+		return true;
+	}
+
+	async function createAction(context: Context, action: Action) {
+		const array = slots(context);
+		if (!array || array[context.position]) return;
+		if (action.uuid === FOLDER_ACTION && (context.folder !== undefined || context.controller !== "Keypad")) return;
+		const response = await invoke<InstanceEdit | null>("create_instance", {
+			context,
+			action,
+			folderName: action.uuid === FOLDER_ACTION ? $t("folders.folder") : null,
+		});
+		if (response) applyEdit(context, response);
+	}
+
+	async function moveOrCopy(source: Context, destination: Context, retain: boolean) {
+		const response = await invoke<InstanceEdit | null>("move_instance", { source, destination, retain });
+		if (!response || !applyEdit(destination, response) || retain) return;
+		const original = slots(source);
+		if (original) {
+			original[source.position] = null;
 			profile = profile;
-		} else if (dataTransfer?.getData("controller")) {
-			const raw = dataTransfer.getData("context");
-			if (!raw) return;
-			const source: Context = JSON.parse(raw);
-			if (source.device !== device.id || source.profile !== profile.id) return;
-			const oldPage = pageAt(profile, source);
-			if (!oldPage) return;
-			const oldArray = source.controller === "Encoder" ? oldPage.sliders : source.controller === "Infobar" ? oldPage.infobars : oldPage.keys;
-			let response: ActionInstance = await invoke("move_instance", {
-				source,
-				destination: context,
-				retain: false,
-			});
-			if (response) {
-				array[position] = response;
-				oldArray[source.position] = null;
-				profile = profile;
+		}
+	}
+
+	async function handleDrop({ dataTransfer }: DragEvent, controller: string, position: number) {
+		const destination: Context = { ...location, controller, position };
+		editError = "";
+		try {
+			const rawAction = dataTransfer?.getData("action");
+			const rawSource = dataTransfer?.getData("context");
+			if (rawAction) await createAction(destination, JSON.parse(rawAction));
+			else if (rawSource) {
+				const source: Context = JSON.parse(rawSource);
+				if (source.device === device.id && source.profile === profile.id) await moveOrCopy(source, destination, false);
 			}
+		} catch (error) {
+			console.error("Action drop failed", error);
+			editError = $t("folders.error");
 		}
 	}
 
 	async function handlePaste(item: CopiedItem, destination: Context) {
-		const targetPage = pageAt(profile, destination);
-		if (!targetPage) return;
-		let array = destination.controller == "Encoder" ? targetPage.sliders : destination.controller == "Infobar" ? targetPage.infobars : targetPage.keys;
-
-		if (item.type == "action") {
-			if (array[destination.position]) return;
-			array[destination.position] = await invoke("create_instance", { context: destination, action: item.action });
-			profile = profile;
-			return;
+		editError = "";
+		try {
+			if (item.type === "action") await createAction(destination, item.action);
+			else await moveOrCopy(item.source, destination, true);
+		} catch (error) {
+			console.error("Action paste failed", error);
+			editError = $t("folders.error");
 		}
+	}
 
-		let response: ActionInstance = await invoke("move_instance", { source: item.source, destination, retain: true });
-		if (response) {
-			array[destination.position] = response;
-			profile = profile;
+	async function removeFolderKey(context: Context, instance: ActionInstance): Promise<boolean> {
+		editError = "";
+		try {
+			const key = slots(context)?.[context.position];
+			if (key?.context !== instance.context) return false;
+			const [id] = foldersRemovedWithKeys(profile, [key]);
+			const folder = id === undefined ? undefined : profile.folders[id];
+			const confirmedFolders = [];
+			if (folder?.pages.some(pageHasActions)) {
+				if (!(await ask($t("folders.delete_confirm", { name: folder.name }), { title: $t("folders.delete"), kind: "warning" }))) return false;
+				confirmedFolders.push(id);
+			}
+			const deletedId = await invoke<number | null>("remove_instance", { context: instance.context, confirmedFolders });
+			const array = slots(context);
+			if (array) {
+				array[context.position] = null;
+				if (deletedId !== null) delete profile.folders[deletedId];
+				profile = profile;
+			}
+			return true;
+		} catch (error) {
+			console.error("Folder deletion failed", error);
+			editError = $t("folders.error");
+			return false;
 		}
 	}
 
@@ -209,7 +256,8 @@
 								<Key
 									context={{ ...location, controller: "Keypad", position: r * device.columns + c }}
 									bind:inslot={currentPage.keys[r * device.columns + c]}
-									folderName={profile.folders[currentPage.keys[r * device.columns + c]?.settings?.folder]?.name}
+									folderName={profile.folders[folderIdOf(currentPage.keys[r * device.columns + c]) ?? -1]?.name}
+									{removeFolderKey}
 									on:dragover={handleDragOver}
 									on:drop={(event) => handleDrop(event, "Keypad", r * device.columns + c)}
 									on:dragstart={(event) => handleDragStart(event, "Keypad", r * device.columns + c)}
@@ -272,6 +320,8 @@
 						<Key
 							context={{ ...location, controller: "Keypad", position: device.rows * device.columns + i }}
 							bind:inslot={currentPage.keys[device.rows * device.columns + i]}
+							{removeFolderKey}
+							folderName={profile.folders[folderIdOf(currentPage.keys[device.rows * device.columns + i]) ?? -1]?.name}
 							on:dragover={handleDragOver}
 							on:drop={(event) => handleDrop(event, "Keypad", device.rows * device.columns + i)}
 							on:dragstart={(event) => handleDragStart(event, "Keypad", device.rows * device.columns + i)}
@@ -287,6 +337,7 @@
 		{/key}
 	</div>
 	{#if !$inspectedParentAction && selectedDevice == device.id}
+		{#if editError}<p role="alert" class="px-4 pb-2 text-center text-sm text-red-300">{editError}</p>{/if}
 		{#key profile.id}
 			<FolderBar {device} bind:profile {selectedFolder} />
 		{/key}

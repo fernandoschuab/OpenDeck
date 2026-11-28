@@ -660,11 +660,11 @@ pub static CATEGORIES: LazyLock<RwLock<HashMap<String, Category>>> = LazyLock::n
 				))
 				.unwrap(),
 				serde_json::from_value(serde_json::json!({
-					"name": "Open Folder",
+					"name": "Folder",
 					"icon": "opendeck/open-folder.svg",
 					"plugin": "opendeck",
 					"uuid": OPEN_FOLDER,
-					"tooltip": "Open a folder in the current profile",
+					"tooltip": "Create a folder on a key",
 					"controllers": ["Keypad"],
 					"states": [{"image": "opendeck/open-folder.svg"}],
 					"supported_in_multi_actions": false

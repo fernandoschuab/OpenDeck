@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Action } from "$lib/Action";
 	import type { ActionInstance } from "$lib/ActionInstance";
-	import { pageAt, type Profile } from "$lib/Profile";
+	import { FOLDER_ACTION, pageAt, type InstanceEdit, type Profile } from "$lib/Profile";
 
 	import Trash from "phosphor-svelte/lib/Trash";
 	import Key from "./Key.svelte";
@@ -37,15 +37,15 @@
 
 	async function addAction(action: Action) {
 		if (
-			action.uuid === "opendeck.openfolder" ||
+			action.uuid === FOLDER_ACTION ||
 			(parentUuid == "opendeck.multiaction" && !action.supported_in_multi_actions) ||
 			(parentUuid == "opendeck.toggleaction" && (action.uuid == "opendeck.multiaction" || action.uuid == "opendeck.toggleaction"))
 		) {
 			return;
 		}
-		let response: ActionInstance | null = await invoke("create_instance", { context: $inspectedParentAction, action });
+		let response = await invoke<InstanceEdit | null>("create_instance", { context: $inspectedParentAction, action });
 		if (response) {
-			parentPage.keys[$inspectedParentAction!.position] = response;
+			parentPage.keys[$inspectedParentAction!.position] = response.instance;
 			profile = profile;
 		}
 	}

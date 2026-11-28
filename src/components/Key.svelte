@@ -2,6 +2,7 @@
 	import type { ActionInstance } from "$lib/ActionInstance";
 	import type { ActionState } from "$lib/ActionState";
 	import { type Context, formatActionContext } from "$lib/Context";
+	import { FOLDER_ACTION } from "$lib/Profile";
 	import type { CopiedItem } from "$lib/propertyInspector";
 
 	import Clipboard from "phosphor-svelte/lib/Clipboard";
@@ -65,7 +66,7 @@
 				stroke_size: 2,
 				underline: false,
 			}
-		: baseState && slot?.action.uuid === "opendeck.openfolder" && folderName && !baseState.text_override
+		: baseState && slot?.action.uuid === FOLDER_ACTION && folderName && !baseState.text_override
 			? { ...baseState, text: folderName, show: true, alignment: "bottom" }
 			: baseState;
 
@@ -163,9 +164,16 @@
 		$inspectedInstance = formatActionContext(context, 0);
 	}
 
+	export let removeFolderKey: ((context: Context, instance: ActionInstance) => Promise<boolean>) | undefined = undefined;
 	async function clear() {
 		$openContextMenu = null;
 		if (!slot) return;
+		if (slot.action.uuid === FOLDER_ACTION && context && removeFolderKey) {
+			if (!(await removeFolderKey(context, slot))) return;
+			showEditor = false;
+			if (active) $inspectedInstance = context;
+			return;
+		}
 		await invoke("remove_instance", { context: slot.context });
 		showEditor = false;
 		slot = null;
@@ -221,7 +229,7 @@
 
 	$: accessibleLabel =
 		folderBack ??
-		label + (slot ? ": " + slot.action.name + (state?.show && (state?.text_override || state?.text) ? " - " + (state.text_override || state.text) : "") : "");
+		label + (slot ? ": " + (slot.action.uuid === FOLDER_ACTION ? $t("folders.folder") : slot.action.name) + (state?.show && (state?.text_override || state?.text) ? " - " + (state.text_override || state.text) : "") : "");
 </script>
 
 <div class="relative" style={`transform: scale(${(112 /* desired inner size */ / size) * scale});`}>

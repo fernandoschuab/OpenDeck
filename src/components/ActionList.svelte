@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Action } from "$lib/Action";
+	import { FOLDER_ACTION } from "$lib/Profile";
 
 	import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
 
@@ -27,7 +28,8 @@
 			.sort((a, b) => (a[0] == PRODUCT_NAME ? -1 : b[0] == PRODUCT_NAME ? 1 : a[0].localeCompare(b[0])))
 			.map(([categoryName, { icon, actions }]): [string, { icon?: string; actions: Action[] }] => {
 				if (!categoryName.toLowerCase().includes(lowerCaseQuery)) {
-					actions = actions.filter((action) => action.name.toLowerCase().includes(lowerCaseQuery));
+					actions = actions.filter((action) => action.name.toLowerCase().includes(lowerCaseQuery) ||
+						(action.uuid === FOLDER_ACTION && $t("folders.folder").toLowerCase().includes(lowerCaseQuery)));
 				}
 				return [categoryName, { icon, actions }];
 			})
@@ -102,14 +104,15 @@
 				</summary>
 				<div role="listbox" aria-label={name} aria-describedby="action-list-hint" tabindex="-1" on:keydown={handleListKeydown} on:focusin={handleListFocusin}>
 					{#each actions as action, i}
+						{@const name = action.uuid === FOLDER_ACTION ? $t("folders.folder") : ($localisations?.[action.plugin]?.[action.uuid]?.Name ?? action.name)}
 						<div
 							class="flex flex-row items-center p-2 pl-6 bg-neutral-950 hover:bg-neutral-900 transition-colors border-t border-neutral-800 cursor-grab active:cursor-grabbing"
 							draggable="true"
-							title={$localisations?.[action.plugin]?.[action.uuid]?.Tooltip ?? action.tooltip}
+							title={action.uuid === FOLDER_ACTION ? $t("folders.action_tooltip") : ($localisations?.[action.plugin]?.[action.uuid]?.Tooltip ?? action.tooltip)}
 							role="option"
 							aria-selected="false"
 							tabindex={i == 0 ? 0 : -1}
-							aria-label={$localisations?.[action.plugin]?.[action.uuid]?.Name ?? action.name}
+							aria-label={name}
 							on:dragstart={(event) => {
 								if (!event.dataTransfer) return;
 								event.dataTransfer.effectAllowed = "copy";
@@ -126,7 +129,7 @@
 								alt=""
 								class="m-0.5 mr-3 w-11 h-11 rounded-lg border border-neutral-700 pointer-events-none"
 							/>
-							<span class="text-neutral-400">{$localisations?.[action.plugin]?.[action.uuid]?.Name ?? action.name}</span>
+							<span class="text-neutral-400">{name}</span>
 						</div>
 					{/each}
 				</div>

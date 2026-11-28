@@ -74,7 +74,7 @@ To edit an action's appearance, right-click on it and select "Edit" from the con
 
 To select another device, or to switch profiles, use the dropdowns in the top right corner. You can organise profiles into folders by prefixing the profile name with the folder name and a forward slash. You can also configure automatically switching to a profile when a specific application's window is active.
 
-To organize actions within a profile, open **Folders** in the device editor and create a folder. Drag **Open Folder** onto a root key, select the key, and choose its folder. Open the folder from the editor or the device and use the page bar to add up to ten pages. On the device, add **Next Page**, **Previous Page** or **Go to Page** actions to navigate. The first key in each folder page returns to the root page where you entered.
+Drag **Folder** from the action list onto an empty key to create a folder. Select the key to rename the folder, then open it from the inspector or press the key on the device. Use the page bar to add up to ten pages. On the device, add **Next Page**, **Previous Page** or **Go to Page** actions to navigate. The first key in the folder returns to the page where you entered. Moving a folder key keeps its contents, copying it makes an independent copy, and deleting its last shortcut deletes the folder.
 
 To change other options, open Settings. From here, you can also view information about your version of OpenDeck or open the configuration and log directories. To add or remove plugins, visit the Plugins tab.
 

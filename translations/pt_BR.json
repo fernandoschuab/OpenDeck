@@ -164,11 +164,9 @@
 	"settings.statistics": "Contribuir com estatísticas:",
 	"settings.updatecheck": "Verificar atualizações:",
 	"page_bar.error": "Falha na operação de página. Tente novamente.",
-	"folders.manage": "Pastas",
+	"folders.manage": "Pastas sem tecla",
 	"folders.folder": "Pasta",
-	"folders.new": "Nova pasta",
 	"folders.name": "Nome da pasta",
-	"folders.create": "Criar",
 	"folders.rename": "Renomear",
 	"folders.open": "Abrir",
 	"folders.delete": "Excluir pasta",
@@ -177,6 +175,8 @@
 	"folders.error": "Falha na operação de pasta. Tente novamente.",
 	"folders.target": "Pasta para abrir",
 	"folders.choose": "Selecione uma pasta",
-	"folders.empty": "Crie uma pasta em Pastas e selecione-a aqui.",
+	"folders.legacy_unlinked": "Este atalho está sem pasta. Substitua-o por Pasta na lista de ações.",
+	"folders.delete_page_confirm": "Excluir a página {{name}} e suas ações? Isso também exclui estas pastas e todas as suas páginas: {{folders}}.",
+	"folders.action_tooltip": "Crie uma pasta em uma tecla",
 	"folders.missing_page": "Página indisponível"
 }

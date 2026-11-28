@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { DeviceInfo } from "$lib/DeviceInfo";
-	import type { Profile } from "$lib/Profile";
+	import { unlinkedFolders, type Profile } from "$lib/Profile";
 
 	import ArrowBendUpLeft from "phosphor-svelte/lib/ArrowBendUpLeft";
 	import Folder from "phosphor-svelte/lib/Folder";
@@ -19,8 +19,12 @@
 	let error = "";
 	let expanded = false;
 
-	$: entries = Object.entries(profile.folders).sort((a, b) => a[1].name.localeCompare(b[1].name));
-	$: managedFolder = selectedId === undefined ? undefined : profile.folders[selectedId];
+	$: entries = unlinkedFolders(profile);
+	$: activeSelection = selectedId === undefined && entries.length ? entries[0][0] : selectedId;
+	$: currentEntry = entries.find(([id]) => id === activeSelection) ?? entries[0];
+	$: managedFolder = currentEntry?.[1];
+	$: savedFolderName = managedFolder?.name ?? "";
+	$: folderName = savedFolderName;
 
 	async function run(action: () => Promise<void>) {
 		if (pending) return;
@@ -40,21 +44,16 @@
 		const profileId = profile.id;
 		const name = folderName.trim();
 		if (!name) return;
-		const folder = selectedId;
+		const folder = currentEntry?.[0];
+		if (folder === undefined) return;
 		await run(async () => {
-			if (folder === undefined) {
-				const created = await invoke<{ id: number; profile: Profile }>("create_folder", { device: device.id, profileId, name });
-				profile = created.profile;
-				selectedId = created.id;
-			} else {
-				profile = await invoke<Profile>("rename_folder", { device: device.id, profileId, folder, name });
-			}
+			profile = await invoke<Profile>("rename_folder", { device: device.id, profileId, folder, name });
 		});
 	}
 
 	async function remove() {
 		const profileId = profile.id;
-		const folder = selectedId;
+		const folder = currentEntry?.[0];
 		if (folder === undefined || !managedFolder) return;
 		const name = managedFolder.name;
 		await run(async () => {
@@ -66,6 +65,7 @@
 	}
 </script>
 
+{#if selectedFolder !== undefined || entries.length}
 <div class="mx-auto flex w-full max-w-2xl flex-col gap-2 px-4 pb-2 text-sm text-neutral-200">
 	<div class="flex min-w-0 flex-wrap items-center justify-center gap-x-3 gap-y-1">
 		{#if selectedFolder !== undefined}
@@ -82,6 +82,7 @@
 				{profile.folders[selectedFolder]?.name}
 			</span>
 		{/if}
+		{#if entries.length}
 		<button
 			type="button"
 			aria-expanded={expanded}
@@ -91,21 +92,21 @@
 			<Folder size={16} />
 			{$t("folders.manage")}
 		</button>
+		{/if}
 	</div>
-	{#if expanded}
+	{#if expanded && entries.length}
 		<div class="flex flex-col items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-800 p-3">
 			<label class="flex max-w-full items-center gap-2 text-neutral-300">
 				{$t("folders.folder")}
 				<select
-					value={selectedId ?? ""}
+					value={currentEntry?.[0]}
 					disabled={pending}
 					class="min-w-0 rounded-md border border-neutral-600 bg-neutral-900 px-2 py-1"
 					on:change={(event) => {
-						selectedId = event.currentTarget.value === "" ? undefined : Number(event.currentTarget.value);
-						folderName = selectedId === undefined ? "" : (profile.folders[selectedId]?.name ?? "");
+						selectedId = Number(event.currentTarget.value);
+						folderName = profile.folders[selectedId]?.name ?? "";
 					}}
 				>
-					<option value="">{$t("folders.new")}</option>
 					{#each entries as [id, folder] (id)}
 						<option value={Number(id)}>{folder.name}</option>
 					{/each}
@@ -126,16 +127,16 @@
 					disabled={pending || !folderName.trim() || folderName.trim() === managedFolder?.name}
 					class="rounded-md bg-neutral-700 px-2.5 py-1 hover:bg-neutral-600 cursor-pointer disabled:opacity-50 disabled:cursor-default"
 				>
-					{$t(selectedId === undefined ? "folders.create" : "folders.rename")}
+					{$t("folders.rename")}
 				</button>
-				{#if selectedId !== undefined}
+				{#if currentEntry}
 					<button
 						type="button"
 						disabled={pending || !managedFolder || selectedFolder !== undefined}
 						class="rounded-md border border-neutral-600 px-2.5 py-1 hover:bg-neutral-700 cursor-pointer disabled:opacity-50 disabled:cursor-default"
 						on:click={() =>
 							run(async () => {
-								const folder = selectedId;
+								const folder = currentEntry?.[0];
 								await invoke("open_folder", { device: device.id, profileId: profile.id, folder });
 								expanded = false;
 							})}
@@ -158,3 +159,4 @@
 		<p role="alert" class="text-center text-red-300">{error}</p>
 	{/if}
 </div>
+{/if}

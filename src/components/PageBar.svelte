@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { DeviceInfo } from "$lib/DeviceInfo";
-	import { pagesIn, type Page, type Profile } from "$lib/Profile";
+	import { foldersRemovedWithKeys, pageHasActions, pagesIn, type Profile } from "$lib/Profile";
 
 	import Plus from "phosphor-svelte/lib/Plus";
 	import Trash from "phosphor-svelte/lib/Trash";
@@ -68,26 +68,25 @@
 		});
 	}
 
-	function pageHasActions(page: Page): boolean {
-		return page.keys.some(Boolean) || page.sliders.some(Boolean) || page.infobars.some(Boolean);
-	}
-
 	async function removePage(index: number) {
 		if (pages.length <= 1) return;
 		contextMenuPage = null;
 		const page = pages[index];
+		if (!page) return;
 		const profileId = profile.id;
-		if (page && pageHasActions(page)) {
-			const label = page.name ? `${index + 1} · ${page.name}` : `${index + 1}`;
-			const confirmed = await ask($t("page_bar.delete_confirm", { name: label }), {
-				title: $t("page_bar.delete_title"),
-				kind: "warning",
-			});
-			if (!confirmed) return;
-		}
-		clearSelection();
+		const pageFolder = folder;
+		const confirmedFolders = folder === undefined ? foldersRemovedWithKeys(profile, page.keys) : [];
 		await run(async () => {
-			profile = await invoke<Profile>("delete_page", { device: device.id, profileId, page: index, folder: folder ?? null });
+			if (pageHasActions(page)) {
+				const name = page.name ? `${index + 1} · ${page.name}` : `${index + 1}`;
+				const names = confirmedFolders.map((id) => profile.folders[id].name).join(", ");
+				const prompt = confirmedFolders.length
+					? $t("folders.delete_page_confirm", { name, folders: names })
+					: $t("page_bar.delete_confirm", { name });
+				if (!(await ask(prompt, { title: $t("page_bar.delete_title"), kind: "warning" }))) return;
+			}
+			clearSelection();
+			profile = await invoke<Profile>("delete_page", { device: device.id, profileId, page: index, folder: pageFolder ?? null, confirmedFolders });
 		});
 	}
 

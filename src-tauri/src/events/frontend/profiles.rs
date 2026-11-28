@@ -1,6 +1,9 @@
-use super::Error;
+use super::{
+	Error,
+	folder_keys::{self, update_profile},
+};
 
-use crate::shared::{DEVICES, DeviceInfo, Folder, MAX_PAGES, OPEN_FOLDER, PageAddress, Profile};
+use crate::shared::{DEVICES, DeviceInfo, Folder, MAX_PAGES, Page, PageAddress, Profile};
 use crate::store::profiles::{LocksMut, acquire_locks_mut, active_page, delete_page_images, get_device_profiles, new_empty_page, reindex_pages_and_images, save_profile_now};
 
 use tauri::{AppHandle, Emitter, Manager, command};
@@ -246,7 +249,7 @@ pub async fn set_selected_page(device: String, profile_id: String, page: u8, fol
 
 enum PageEdit {
 	Add(Option<String>),
-	Delete(u8),
+	Delete(u8, Vec<u32>),
 	Rename(u8, Option<String>),
 	Reorder(u8, u8),
 }
@@ -266,6 +269,7 @@ async fn edit_pages(device: &str, expected_profile: &str, expected_folder: Optio
 	let store = locks.profile_stores.get_profile_store_mut_existing(&dev, &id)?;
 	let backup = store.value.clone();
 	let mut removed = None;
+	let mut removed_folders = Vec::new();
 	let mut reindex = false;
 	let (new_index, changed_page) = match edit {
 		PageEdit::Add(name) => {
@@ -281,12 +285,23 @@ async fn edit_pages(device: &str, expected_profile: &str, expected_folder: Optio
 			store.value.pages_in_mut(current.folder).unwrap().push(page);
 			(count as u8, true)
 		}
-		PageEdit::Delete(index) => {
+		PageEdit::Delete(index, confirmed_folders) => {
 			if count <= 1 || index as usize >= count {
 				anyhow::bail!("cannot delete page");
 			}
-			removed = Some(store.value.pages_in_mut(current.folder).unwrap().remove(index as usize));
+			let page = store.value.pages_in_mut(current.folder).unwrap().remove(index as usize);
 			reindex = current.folder.is_none();
+			if reindex {
+				let candidates = folder_keys::root_references(std::slice::from_ref(&page));
+				removed_folders = match folder_keys::remove_unreferenced(&mut store.value, candidates, &confirmed_folders) {
+					Ok(removed) => removed,
+					Err(error) => {
+						store.value = backup;
+						return Err(error);
+					}
+				};
+			}
+			removed = Some(page);
 			let next = if current_index == index {
 				index.min((count - 2) as u8)
 			} else {
@@ -331,6 +346,7 @@ async fn edit_pages(device: &str, expected_profile: &str, expected_folder: Optio
 		delete_page_images(device, &id, &page);
 	}
 	let profile = store.value.clone();
+	finish_folder_removal(device, &profile, current.folder, old_page.as_ref(), removed_folders, &mut locks).await?;
 	let target = profile.address_at(current.folder, new_index).unwrap();
 	if target != current {
 		locks.device_stores.select_address(device, &id, target)?;
@@ -360,8 +376,8 @@ pub async fn create_page(device: String, profile_id: String, name: Option<String
 }
 
 #[command]
-pub async fn delete_page(device: String, profile_id: String, page: u8, folder: Option<u32>) -> Result<Profile, Error> {
-	Ok(edit_pages(&device, &profile_id, folder, PageEdit::Delete(page)).await?)
+pub async fn delete_page(device: String, profile_id: String, page: u8, folder: Option<u32>, confirmed_folders: Option<Vec<u32>>) -> Result<Profile, Error> {
+	Ok(edit_pages(&device, &profile_id, folder, PageEdit::Delete(page, confirmed_folders.unwrap_or_default())).await?)
 }
 
 #[command]
@@ -382,60 +398,15 @@ fn folder_name(name: &str) -> Result<String, anyhow::Error> {
 	Ok(name.to_owned())
 }
 
-fn update_profile(device: &str, expected_profile: &str, locks: &mut LocksMut<'_>, edit: impl FnOnce(&mut Profile, &DeviceInfo) -> Result<(), anyhow::Error>) -> Result<Profile, anyhow::Error> {
-	let dev = connected(device)?;
-	let id = locks.device_stores.get_selected_profile(device)?;
-	if id != expected_profile {
-		anyhow::bail!("the active profile has changed");
-	}
-	let store = locks.profile_stores.get_profile_store_mut_existing(&dev, &id)?;
-	let original = store.value.clone();
-	if let Err(error) = edit(&mut store.value, &dev).and_then(|()| store.save()) {
-		store.value = original;
-		return Err(error);
-	}
-	Ok(store.value.clone())
-}
-
-#[derive(serde::Serialize)]
-pub struct CreatedFolder {
-	id: u32,
-	profile: Profile,
-}
-
-#[command]
-pub async fn create_folder(device: String, profile_id: String, name: String) -> Result<CreatedFolder, Error> {
-	let mut locks = acquire_locks_mut().await;
-	let name = folder_name(&name)?;
-	let mut id = 0;
-	let profile = update_profile(&device, &profile_id, &mut locks, |profile, dev| {
-		id = profile.next_folder_id;
-		profile.next_folder_id = id.checked_add(1).ok_or_else(|| anyhow::anyhow!("folder IDs exhausted"))?;
-		let page = crate::shared::Page {
-			id: Some(0),
-			..new_empty_page(dev, None)
-		};
-		profile.folders.insert(
-			id,
-			Folder {
-				name,
-				pages: vec![page],
-				next_page_id: 1,
-			},
-		);
-		Ok(())
-	})?;
-	Ok(CreatedFolder { id, profile })
-}
-
 #[command]
 pub async fn rename_folder(device: String, profile_id: String, folder: u32, name: String) -> Result<Profile, Error> {
 	let mut locks = acquire_locks_mut().await;
 	let name = folder_name(&name)?;
-	Ok(update_profile(&device, &profile_id, &mut locks, |profile, _| {
+	let (profile, ()) = update_profile(&device, &profile_id, &mut locks, |profile, _| {
 		profile.folders.get_mut(&folder).ok_or_else(|| anyhow::anyhow!("folder not found"))?.name = name;
 		Ok(())
-	})?)
+	})?;
+	Ok(profile)
 }
 
 #[command]
@@ -443,30 +414,38 @@ pub async fn delete_folder(device: String, profile_id: String, folder: u32) -> R
 	let mut locks = acquire_locks_mut().await;
 	let (profile, current) = active_page(&device, &locks.profile_stores, &mut locks.device_stores)?;
 	let old_page = profile.page_at(current).cloned();
-	let mut removed = None;
-	let profile = update_profile(&device, &profile_id, &mut locks, |profile, _| {
-		removed = Some(profile.folders.remove(&folder).ok_or_else(|| anyhow::anyhow!("folder not found"))?);
-		for page in &mut profile.pages {
-			for instance in page.keys.iter_mut().flatten() {
-				if instance.action.uuid == OPEN_FOLDER && instance.settings.get("folder").and_then(serde_json::Value::as_u64) == Some(u64::from(folder)) {
-					if let Some(settings) = instance.settings.as_object_mut() {
-						settings.remove("folder");
-					}
-				}
-			}
+	let (profile, folder_contents) = update_profile(&device, &profile_id, &mut locks, |profile, _| {
+		if folder_keys::root_references(&profile.pages).contains(&folder) {
+			anyhow::bail!("delete the folder key to remove its folder");
 		}
-		Ok(())
+		profile.folders.remove(&folder).ok_or_else(|| anyhow::anyhow!("folder not found"))
 	})?;
-	for page in &removed.unwrap().pages {
-		delete_page_images(&device, &profile.id, page);
-	}
-	if current.folder == Some(folder) {
-		locks.device_stores.clear_folder_view(&device);
-		let root = locks.device_stores.get_selected_page(&device, &profile.id, profile.pages.len())?;
-		show_transition(&device, old_page.as_ref(), profile.pages.get(root as usize)).await;
-		emit_page_changed(device, profile.id.clone(), root, None);
-	}
+	finish_folder_removal(&device, &profile, current.folder, old_page.as_ref(), vec![(folder, folder_contents)], &mut locks).await?;
 	Ok(profile)
+}
+
+pub(super) async fn finish_folder_removal(
+	device: &str,
+	profile: &Profile,
+	active_folder: Option<u32>,
+	old_page: Option<&Page>,
+	removed: Vec<(u32, Folder)>,
+	locks: &mut LocksMut<'_>,
+) -> Result<(), anyhow::Error> {
+	let mut exit_folder = false;
+	for (id, folder) in removed {
+		exit_folder |= active_folder == Some(id);
+		for page in &folder.pages {
+			delete_page_images(device, &profile.id, page);
+		}
+	}
+	if exit_folder {
+		locks.device_stores.clear_folder_view(device);
+		let root = locks.device_stores.get_selected_page(device, &profile.id, profile.pages.len())?;
+		show_transition(device, old_page, profile.pages.get(root as usize)).await;
+		emit_page_changed(device.to_owned(), profile.id.clone(), root, None);
+	}
+	Ok(())
 }
 
 #[command]

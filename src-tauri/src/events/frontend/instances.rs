@@ -1,4 +1,7 @@
-use super::Error;
+use super::{
+	Error,
+	folder_keys::{self, InstanceEdit},
+};
 
 use crate::shared::{Action, ActionContext, ActionInstance, ActionState, Context, config_dir};
 use crate::store::profiles::{LocksMut, acquire_locks, acquire_locks_mut, active_page, get_instance_mut, get_slot, get_slot_mut, save_profile_now};
@@ -11,7 +14,7 @@ fn is_active_context(context: &Context, locks: &mut LocksMut<'_>) -> bool {
 }
 
 #[command]
-pub async fn create_instance(app: AppHandle, mut action: Action, context: Context) -> Result<Option<ActionInstance>, Error> {
+pub async fn create_instance(app: AppHandle, mut action: Action, context: Context, folder_name: Option<String>) -> Result<Option<InstanceEdit>, Error> {
 	if !action.controllers.contains(&context.controller) || (context.folder.is_some() && action.uuid == crate::shared::OPEN_FOLDER) {
 		return Ok(None);
 	}
@@ -21,13 +24,13 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 	}
 
 	let mut locks = acquire_locks_mut().await;
+	if action.uuid == crate::shared::OPEN_FOLDER {
+		return Ok(Some(folder_keys::create(&mut locks, context, action, folder_name.as_deref())?));
+	}
 	let visible = is_active_context(&context, &mut locks);
 	let slot = get_slot_mut(&context, &mut locks).await?;
 
 	if let Some(parent) = slot {
-		if action.uuid == crate::shared::OPEN_FOLDER {
-			return Ok(None);
-		}
 		let Some(children) = &mut parent.children else { return Ok(None) };
 		let index = match children.last() {
 			None => 1,
@@ -60,7 +63,7 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 
 		let locks = acquire_locks().await;
 		let slot = get_slot(&context, &locks).await?.clone();
-		Ok(slot)
+		Ok(slot.map(Into::into))
 	} else {
 		let instance = ActionInstance {
 			action: action.clone(),
@@ -83,7 +86,7 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 			let _ = crate::events::outbound::will_appear::will_appear(&instance).await;
 		}
 
-		Ok(slot)
+		Ok(slot.map(Into::into))
 	}
 }
 
@@ -110,20 +113,15 @@ fn reset_page_target(instance: &mut ActionInstance) {
 }
 
 #[command]
-pub async fn move_instance(source: Context, destination: Context, retain: bool) -> Result<Option<ActionInstance>, Error> {
+pub async fn move_instance(source: Context, destination: Context, retain: bool) -> Result<Option<InstanceEdit>, Error> {
 	if source.controller != destination.controller {
 		return Ok(None);
 	}
 
-	{
-		let locks = crate::store::profiles::acquire_locks().await;
-		let dst = crate::store::profiles::get_slot(&destination, &locks).await?;
-		if dst.is_some() {
-			return Ok(None);
-		}
-	}
-
 	let mut locks = acquire_locks_mut().await;
+	if get_slot_mut(&destination, &mut locks).await?.is_some() {
+		return Ok(None);
+	}
 	let source_visible = is_active_context(&source, &mut locks);
 	let destination_visible = is_active_context(&destination, &mut locks);
 	let src = get_slot_mut(&source, &mut locks).await?;
@@ -131,8 +129,16 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool) 
 	let Some(mut new) = src.clone() else {
 		return Ok(None);
 	};
-	if new.action.uuid == crate::shared::OPEN_FOLDER && (destination.folder.is_some() || source.profile != destination.profile || source.device != destination.device) {
-		return Ok(None);
+	if new.action.uuid == crate::shared::OPEN_FOLDER {
+		if destination.folder.is_some() || source.profile != destination.profile || source.device != destination.device {
+			return Ok(None);
+		}
+		let previous = new.clone();
+		let edit = folder_keys::move_or_copy(&mut locks, new, &source, &destination, retain)?;
+		if !retain {
+			let _ = crate::events::outbound::will_appear::will_disappear(&previous, source_visible).await;
+		}
+		return Ok(Some(edit));
 	}
 	let moves_to_another_page_set = source.folder != destination.folder || (source.folder.is_some() && (source.profile != destination.profile || source.device != destination.device));
 	if moves_to_another_page_set {
@@ -192,17 +198,22 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool) 
 
 	save_profile_now(&destination.device, &mut locks).await?;
 
-	Ok(Some(new))
+	Ok(Some(new.into()))
 }
 
 #[command]
-pub async fn remove_instance(context: ActionContext) -> Result<(), Error> {
+pub async fn remove_instance(context: ActionContext, confirmed_folders: Option<Vec<u32>>) -> Result<Option<u32>, Error> {
 	let mut locks = acquire_locks_mut().await;
 	let visible = is_active_context(&(&context).into(), &mut locks);
 	let slot = get_slot_mut(&(&context).into(), &mut locks).await?;
 	let Some(instance) = slot else {
-		return Ok(());
+		return Ok(None);
 	};
+
+	if instance.context == context && instance.action.uuid == crate::shared::OPEN_FOLDER {
+		let instance = instance.clone();
+		return Ok(folder_keys::remove(&mut locks, instance, confirmed_folders.as_deref().unwrap_or_default()).await?);
+	}
 
 	if instance.context == context {
 		let _ = crate::events::outbound::will_appear::will_disappear(instance, visible).await;
@@ -251,7 +262,7 @@ pub async fn remove_instance(context: ActionContext) -> Result<(), Error> {
 
 	save_profile_now(&context.device, &mut locks).await?;
 
-	Ok(())
+	Ok(None)
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -289,6 +300,10 @@ pub async fn set_instance_settings(context: ActionContext, settings: serde_json:
 	let Some(instance) = get_instance_mut(&context, &mut locks).await? else {
 		return Ok(());
 	};
+	if instance.action.uuid == crate::shared::OPEN_FOLDER {
+		folder_keys::link_orphan(&mut locks, context, settings)?;
+		return Ok(());
+	}
 	instance.settings = settings;
 	save_profile_now(&context.device, &mut locks).await?;
 	Ok(())

@@ -94,7 +94,6 @@ async fn main() {
 			frontend::profiles::get_selected_location,
 			frontend::profiles::open_folder,
 			frontend::profiles::exit_folder,
-			frontend::profiles::create_folder,
 			frontend::profiles::rename_folder,
 			frontend::profiles::delete_folder,
 			frontend::profiles::set_selected_page,
