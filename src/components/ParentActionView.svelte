@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Action } from "$lib/Action";
 	import type { ActionInstance } from "$lib/ActionInstance";
-	import type { Profile } from "$lib/Profile";
+	import { pageAt, type Profile } from "$lib/Profile";
 
 	import Trash from "phosphor-svelte/lib/Trash";
 	import Key from "./Key.svelte";
@@ -21,13 +21,14 @@
 	});
 
 	let children: ActionInstance[];
-	$: children = profile.pages[$inspectedParentAction!.page].keys[$inspectedParentAction!.position]!.children!;
+	$: parentPage = pageAt(profile, $inspectedParentAction!)!;
+	$: children = parentPage.keys[$inspectedParentAction!.position]!.children!;
 	let parentUuid: string;
-	$: parentUuid = profile.pages[$inspectedParentAction!.page].keys[$inspectedParentAction!.position]!.action.uuid;
+	$: parentUuid = parentPage.keys[$inspectedParentAction!.position]!.action.uuid;
 	let parentContext: string;
-	$: parentContext = profile.pages[$inspectedParentAction!.page].keys[$inspectedParentAction!.position]!.context;
+	$: parentContext = parentPage.keys[$inspectedParentAction!.position]!.context;
 	let parentSettings: any;
-	$: parentSettings = profile.pages[$inspectedParentAction!.page].keys[$inspectedParentAction!.position]!.settings;
+	$: parentSettings = parentPage.keys[$inspectedParentAction!.position]!.settings;
 
 	function handleDragOver(event: DragEvent) {
 		event.preventDefault();
@@ -36,13 +37,17 @@
 
 	async function addAction(action: Action) {
 		if (
+			action.uuid === "opendeck.openfolder" ||
 			(parentUuid == "opendeck.multiaction" && !action.supported_in_multi_actions) ||
 			(parentUuid == "opendeck.toggleaction" && (action.uuid == "opendeck.multiaction" || action.uuid == "opendeck.toggleaction"))
 		) {
 			return;
 		}
 		let response: ActionInstance | null = await invoke("create_instance", { context: $inspectedParentAction, action });
-		if (response) profile.pages[$inspectedParentAction!.page].keys[$inspectedParentAction!.position] = response;
+		if (response) {
+			parentPage.keys[$inspectedParentAction!.position] = response;
+			profile = profile;
+		}
 	}
 
 	async function handleDrop({ dataTransfer }: DragEvent) {
@@ -60,12 +65,12 @@
 	async function removeInstance(index: number, refocus = false) {
 		await invoke("remove_instance", { context: children[index].context });
 		children.splice(index, 1);
-		profile.pages[$inspectedParentAction!.page].keys[$inspectedParentAction!.position]!.children = children;
+		parentPage.keys[$inspectedParentAction!.position]!.children = children;
 
 		if (index == 0) {
-			profile.pages[$inspectedParentAction!.page].keys[$inspectedParentAction!.position]!.settings.delays?.splice(0, 1);
+			parentPage.keys[$inspectedParentAction!.position]!.settings.delays?.splice(0, 1);
 		} else {
-			profile.pages[$inspectedParentAction!.page].keys[$inspectedParentAction!.position]!.settings.delays?.splice(index - 1, 1);
+			parentPage.keys[$inspectedParentAction!.position]!.settings.delays?.splice(index - 1, 1);
 		}
 
 		if (!refocus) return;
@@ -85,7 +90,7 @@
 		const target = event.currentTarget as HTMLInputElement;
 		const val = Math.max(0, parseInt(target.value) || 0);
 		const settings = await invoke<any>("set_child_delay", { parentContext, index, delayMs: val });
-		profile.pages[$inspectedParentAction!.page].keys[$inspectedParentAction!.position]!.settings = settings;
+		parentPage.keys[$inspectedParentAction!.position]!.settings = settings;
 	}
 
 	function handleListKeydown(event: KeyboardEvent) {

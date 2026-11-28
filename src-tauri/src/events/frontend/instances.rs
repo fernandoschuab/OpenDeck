@@ -1,14 +1,18 @@
 use super::Error;
 
 use crate::shared::{Action, ActionContext, ActionInstance, ActionState, Context, config_dir};
-use crate::store::profiles::{LocksMut, acquire_locks, acquire_locks_mut, get_instance_mut, get_slot, get_slot_mut, save_profile_now};
+use crate::store::profiles::{LocksMut, acquire_locks, acquire_locks_mut, active_page, get_instance_mut, get_slot, get_slot_mut, save_profile_now};
 
 use tauri::{AppHandle, Emitter, Manager, command};
 use tokio::fs::remove_dir_all;
 
+fn is_active_context(context: &Context, locks: &mut LocksMut<'_>) -> bool {
+	active_page(&context.device, &locks.profile_stores, &mut locks.device_stores).is_ok_and(|(profile, address)| profile.id == context.profile && address == context.address())
+}
+
 #[command]
 pub async fn create_instance(app: AppHandle, mut action: Action, context: Context) -> Result<Option<ActionInstance>, Error> {
-	if !action.controllers.contains(&context.controller) {
+	if !action.controllers.contains(&context.controller) || (context.folder.is_some() && action.uuid == crate::shared::OPEN_FOLDER) {
 		return Ok(None);
 	}
 
@@ -17,9 +21,13 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 	}
 
 	let mut locks = acquire_locks_mut().await;
+	let visible = is_active_context(&context, &mut locks);
 	let slot = get_slot_mut(&context, &mut locks).await?;
 
 	if let Some(parent) = slot {
+		if action.uuid == crate::shared::OPEN_FOLDER {
+			return Ok(None);
+		}
 		let Some(children) = &mut parent.children else { return Ok(None) };
 		let index = match children.last() {
 			None => 1,
@@ -46,7 +54,9 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 
 		save_profile_now(&context.device, &mut locks).await?;
 		drop(locks);
-		let _ = crate::events::outbound::will_appear::will_appear(&instance).await;
+		if visible {
+			let _ = crate::events::outbound::will_appear::will_appear(&instance).await;
+		}
 
 		let locks = acquire_locks().await;
 		let slot = get_slot(&context, &locks).await?.clone();
@@ -69,7 +79,9 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 		let slot = slot.clone();
 
 		save_profile_now(&context.device, &mut locks).await?;
-		let _ = crate::events::outbound::will_appear::will_appear(&instance).await;
+		if visible {
+			let _ = crate::events::outbound::will_appear::will_appear(&instance).await;
+		}
 
 		Ok(slot)
 	}
@@ -80,7 +92,21 @@ fn instance_images_dir(context: &ActionContext) -> std::path::PathBuf {
 		.join("images")
 		.join(&context.device)
 		.join(&context.profile)
-		.join(format!("{}.{}.{}.{}", context.page, context.controller, context.position, context.index))
+		.join(format!("{}.{}.{}.{}", context.address(), context.controller, context.position, context.index))
+}
+
+fn reset_page_target(instance: &mut ActionInstance) {
+	if instance.action.uuid == "opendeck.gotopage"
+		&& let Some(settings) = instance.settings.as_object_mut()
+	{
+		settings.remove("page");
+		settings.remove("pageId");
+	}
+	if let Some(children) = &mut instance.children {
+		for child in children {
+			reset_page_target(child);
+		}
+	}
 }
 
 #[command]
@@ -98,11 +124,20 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool) 
 	}
 
 	let mut locks = acquire_locks_mut().await;
+	let source_visible = is_active_context(&source, &mut locks);
+	let destination_visible = is_active_context(&destination, &mut locks);
 	let src = get_slot_mut(&source, &mut locks).await?;
 
 	let Some(mut new) = src.clone() else {
 		return Ok(None);
 	};
+	if new.action.uuid == crate::shared::OPEN_FOLDER && (destination.folder.is_some() || source.profile != destination.profile || source.device != destination.device) {
+		return Ok(None);
+	}
+	let moves_to_another_page_set = source.folder != destination.folder || (source.folder.is_some() && (source.profile != destination.profile || source.device != destination.device));
+	if moves_to_another_page_set {
+		reset_page_target(&mut new);
+	}
 	new.context = ActionContext::from_context(destination.clone(), 0);
 	if let Some(children) = &mut new.children {
 		for (index, instance) in children.iter_mut().enumerate() {
@@ -145,13 +180,15 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool) 
 	if !retain {
 		let src = get_slot_mut(&source, &mut locks).await?;
 		if let Some(old) = src {
-			let _ = crate::events::outbound::will_appear::will_disappear(old, true).await;
+			let _ = crate::events::outbound::will_appear::will_disappear(old, source_visible).await;
 			let _ = remove_dir_all(instance_images_dir(&old.context)).await;
 		}
 		*src = None;
 	}
 
-	let _ = crate::events::outbound::will_appear::will_appear(&new).await;
+	if destination_visible {
+		let _ = crate::events::outbound::will_appear::will_appear(&new).await;
+	}
 
 	save_profile_now(&destination.device, &mut locks).await?;
 
@@ -161,16 +198,17 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool) 
 #[command]
 pub async fn remove_instance(context: ActionContext) -> Result<(), Error> {
 	let mut locks = acquire_locks_mut().await;
+	let visible = is_active_context(&(&context).into(), &mut locks);
 	let slot = get_slot_mut(&(&context).into(), &mut locks).await?;
 	let Some(instance) = slot else {
 		return Ok(());
 	};
 
 	if instance.context == context {
-		let _ = crate::events::outbound::will_appear::will_disappear(instance, true).await;
+		let _ = crate::events::outbound::will_appear::will_disappear(instance, visible).await;
 		if let Some(children) = &instance.children {
 			for child in children {
-				let _ = crate::events::outbound::will_appear::will_disappear(child, true).await;
+				let _ = crate::events::outbound::will_appear::will_disappear(child, visible).await;
 				let _ = remove_dir_all(instance_images_dir(&child.context)).await;
 			}
 		}
@@ -180,7 +218,7 @@ pub async fn remove_instance(context: ActionContext) -> Result<(), Error> {
 		let children = instance.children.as_mut().unwrap();
 		for (index, child) in children.iter().enumerate() {
 			if child.context == context {
-				let _ = crate::events::outbound::will_appear::will_disappear(child, true).await;
+				let _ = crate::events::outbound::will_appear::will_disappear(child, visible).await;
 				let _ = remove_dir_all(instance_images_dir(&child.context)).await;
 				children.remove(index);
 
@@ -286,35 +324,47 @@ pub async fn set_child_delay(parent_context: ActionContext, index: usize, delay_
 
 #[command]
 pub async fn update_image(context: Context, image: Option<String>) {
-	{
-		let mut locks = crate::store::profiles::acquire_locks_mut().await;
-		let Ok(selected_profile) = locks.device_stores.get_selected_profile(&context.device) else {
-			return;
-		};
-		if context.profile != selected_profile {
-			return;
-		}
-		let Some(device) = crate::shared::DEVICES.get(&context.device) else {
-			return;
-		};
-		let Ok(store) = locks.profile_stores.get_profile_store(&device, &selected_profile) else {
-			return;
-		};
-		let Ok(selected_page) = locks.device_stores.get_selected_page(&context.device, &selected_profile, store.value.pages.len()) else {
-			return;
-		};
-		if context.page != selected_page {
-			return;
-		}
+	let mut locks = crate::store::profiles::acquire_locks_mut().await;
+	let Ok((profile, address)) = active_page(&context.device, &locks.profile_stores, &mut locks.device_stores) else {
+		return;
+	};
+	if context.profile != profile.id || context.address() != address {
+		return;
 	}
-
-	if let Err(error) = crate::events::outbound::devices::update_image(context, image).await {
-		log::warn!("Failed to update device image: {}", error);
+	let encoder = if context.controller == "Encoder" {
+		use base64::Engine;
+		if let Some((_, data)) = image.as_deref().and_then(|image| image.split_once(',')) {
+			match async {
+				let bytes = base64::engine::general_purpose::STANDARD.decode(data)?;
+				crate::encoder_layouts::generate_encoder_image(&context, &bytes, &mut locks).await
+			}
+			.await
+			{
+				Ok(layout) => Some(layout),
+				Err(error) => {
+					log::warn!("Failed to render device encoder image: {error}");
+					return;
+				}
+			}
+		} else {
+			None
+		}
+	} else {
+		None
+	};
+	if let Err(error) = crate::events::outbound::devices::update_image(context, image, encoder).await {
+		log::warn!("Failed to update device image: {error}");
 	}
 }
 
 #[command]
 pub async fn trigger_virtual_press(context: Context) -> Result<(), Error> {
+	{
+		let mut locks = acquire_locks_mut().await;
+		if !is_active_context(&context, &mut locks) {
+			return Ok(());
+		}
+	}
 	let event = || crate::events::inbound::PayloadEvent {
 		payload: crate::events::inbound::devices::PressPayload {
 			device: context.device.clone(),

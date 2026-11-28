@@ -1,6 +1,6 @@
 use super::Store;
 
-use crate::shared::{ActionInstance, DEVICES, DeviceInfo, MAX_PAGES, Page, Profile, config_dir, copy_dir, initialise_encoder_layout};
+use crate::shared::{ActionInstance, DEVICES, DeviceInfo, MAX_PAGES, Page, PageAddress, Profile, config_dir, copy_dir, initialise_encoder_layout};
 
 use std::collections::HashMap;
 use std::fs;
@@ -36,14 +36,14 @@ impl ProfileStores {
 			let default = Profile {
 				id: id.to_owned(),
 				pages: vec![Page::default()],
-				stale: false,
+				..Default::default()
 			};
 
 			let mut store = Store::new(&canonical_id, &config_dir().join("profiles"), default).context(format!("Failed to create store for profile {}", canonical_id))?;
 			if store.value.pages.is_empty() {
 				store.value.pages.push(Page::default());
 			}
-			for page in &mut store.value.pages {
+			for page in store.value.all_pages_mut() {
 				page.keys.resize((device.rows * device.columns + device.touchpoints) as usize, None);
 				page.sliders.resize(device.encoders as usize, None);
 				page.infobars.resize(device.infobars as usize, None);
@@ -57,7 +57,7 @@ impl ProfileStores {
 				instance.action.plugin == "opendeck"
 					|| (plugins_dir.join(&instance.action.plugin).exists() && (!registered.contains(&instance.action.plugin) || actions.iter().any(|v| v.uuid == instance.action.uuid)))
 			};
-			for page in &mut store.value.pages {
+			for page in store.value.all_pages_mut() {
 				for slot in page.keys.iter_mut().chain(page.sliders.iter_mut()).chain(page.infobars.iter_mut()) {
 					if let Some(instance) = slot {
 						if !keep_instance(instance) {
@@ -181,7 +181,7 @@ impl ProfileStores {
 	pub fn all_from_plugin(&self, plugin: &str) -> Vec<crate::shared::ActionContext> {
 		let mut all = vec![];
 		for store in self.stores.values() {
-			for page in &store.value.pages {
+			for page in store.value.all_pages() {
 				for instance in page.keys.iter().chain(&page.sliders).chain(&page.infobars).flatten() {
 					if instance.action.plugin == plugin {
 						all.push(instance.context.clone());
@@ -210,6 +210,7 @@ impl super::NotProfile for DeviceConfig {}
 
 pub struct DeviceStores {
 	stores: HashMap<String, Store<DeviceConfig>>,
+	folder_views: HashMap<String, (String, PageAddress)>,
 }
 
 impl DeviceStores {
@@ -260,6 +261,31 @@ impl DeviceStores {
 		}
 		store.save()?;
 		Ok(())
+	}
+
+	pub fn active_address(&mut self, device: &str, profile: &Profile) -> Result<PageAddress, anyhow::Error> {
+		if let Some((id, location)) = self.folder_views.get(device)
+			&& id == &profile.id
+			&& profile.page_at(*location).is_some()
+		{
+			return Ok(*location);
+		}
+		let page = self.get_selected_page(device, &profile.id, profile.pages.len())?;
+		Ok(PageAddress { folder: None, page: u32::from(page) })
+	}
+
+	pub fn select_address(&mut self, device: &str, profile: &str, address: PageAddress) -> Result<(), anyhow::Error> {
+		if address.folder.is_some() {
+			self.folder_views.insert(device.to_owned(), (profile.to_owned(), address));
+		} else {
+			self.set_selected_page(device, profile, u8::try_from(address.page)?)?;
+			self.clear_folder_view(device);
+		}
+		Ok(())
+	}
+
+	pub fn clear_folder_view(&mut self, device: &str) {
+		self.folder_views.remove(device);
 	}
 
 	pub fn remove_selected_page(&mut self, device: &str, profile_id: &str) -> Result<(), anyhow::Error> {
@@ -336,7 +362,12 @@ pub fn get_device_profiles(device: &str) -> Result<Vec<String>, anyhow::Error> {
 pub static PROFILE_STORES: LazyLock<RwLock<ProfileStores>> = LazyLock::new(|| RwLock::new(ProfileStores { stores: HashMap::new() }));
 
 /// A singleton object to manage Store instances for device configurations.
-pub static DEVICE_STORES: LazyLock<RwLock<DeviceStores>> = LazyLock::new(|| RwLock::new(DeviceStores { stores: HashMap::new() }));
+pub static DEVICE_STORES: LazyLock<RwLock<DeviceStores>> = LazyLock::new(|| {
+	RwLock::new(DeviceStores {
+		stores: HashMap::new(),
+		folder_views: HashMap::new(),
+	})
+});
 
 pub struct Locks<'a> {
 	#[allow(dead_code)]
@@ -361,10 +392,18 @@ pub async fn acquire_locks_mut() -> LocksMut<'static> {
 	LocksMut { device_stores, profile_stores }
 }
 
+pub fn active_page<'a>(device: &str, stores: &'a ProfileStores, selection: &mut DeviceStores) -> Result<(&'a Profile, PageAddress), anyhow::Error> {
+	let info = DEVICES.get(device).ok_or_else(|| anyhow!("device not found"))?;
+	let id = selection.get_selected_profile(device)?;
+	let profile = &stores.get_profile_store(&info, &id)?.value;
+	let address = selection.active_address(device, profile)?;
+	Ok((profile, address))
+}
+
 pub async fn get_slot<'a>(context: &crate::shared::Context, locks: &'a Locks<'_>) -> Result<&'a Option<crate::shared::ActionInstance>, anyhow::Error> {
 	let device = DEVICES.get(&context.device).ok_or_else(|| anyhow!("device not found"))?;
 	let store = locks.profile_stores.get_profile_store(&device, &context.profile)?;
-	let page = store.value.pages.get(context.page as usize).ok_or_else(|| anyhow!("page index out of bounds"))?;
+	let page = store.value.page_at(context.address()).ok_or_else(|| anyhow!("page index out of bounds"))?;
 
 	let configured = match &context.controller[..] {
 		"Encoder" => page.sliders.get(context.position as usize).ok_or_else(|| anyhow!("index out of bounds"))?,
@@ -376,9 +415,12 @@ pub async fn get_slot<'a>(context: &crate::shared::Context, locks: &'a Locks<'_>
 }
 
 pub async fn get_slot_mut<'a>(context: &crate::shared::Context, locks: &'a mut LocksMut<'_>) -> Result<&'a mut Option<crate::shared::ActionInstance>, anyhow::Error> {
+	if context.is_folder_back() {
+		anyhow::bail!("the first key is reserved for returning from the folder");
+	}
 	let device = DEVICES.get(&context.device).ok_or_else(|| anyhow!("device not found"))?;
 	let store = locks.profile_stores.get_profile_store_mut(&device, &context.profile).await?;
-	let page = store.value.pages.get_mut(context.page as usize).ok_or_else(|| anyhow!("page index out of bounds"))?;
+	let page = store.value.page_at_mut(context.address()).ok_or_else(|| anyhow!("page index out of bounds"))?;
 
 	let configured = match &context.controller[..] {
 		"Encoder" => page.sliders.get_mut(context.position as usize).ok_or_else(|| anyhow!("index out of bounds"))?,
@@ -469,7 +511,7 @@ fn update_instance_page_paths(instance: &mut ActionInstance, new_page: u8, profi
 			}
 		}
 	}
-	instance.context.page = new_page;
+	instance.context.page = u32::from(new_page);
 	if let Some(children) = &mut instance.children {
 		for child in children {
 			update_instance_page_paths(child, new_page, profile_images_dir);
@@ -486,7 +528,7 @@ pub fn reindex_pages_and_images(profile: &mut Profile, device_id: &str) {
 		let new_page = new_idx as u8;
 		for instance in page.keys.iter_mut().flatten().chain(page.sliders.iter_mut().flatten()).chain(page.infobars.iter_mut().flatten()) {
 			let old_page = instance.context.page;
-			if old_page != new_page && images_root.exists() {
+			if old_page != u32::from(new_page) && images_root.exists() {
 				let mut queue_dir_move = |inst: &ActionInstance| {
 					let old_name = format!("{}.{}.{}.{}", inst.context.page, inst.context.controller, inst.context.position, inst.context.index);
 					let temp_name = format!("__reindex_{new_page}.{}.{}.{}", inst.context.controller, inst.context.position, inst.context.index);
@@ -520,6 +562,7 @@ pub fn reindex_pages_and_images(profile: &mut Profile, device_id: &str) {
 
 pub fn new_empty_page(device: &DeviceInfo, name: Option<String>) -> Page {
 	Page {
+		id: None,
 		name: name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()),
 		keys: vec![None; (device.rows * device.columns + device.touchpoints) as usize],
 		sliders: vec![None; device.encoders as usize],
@@ -530,11 +573,17 @@ pub fn new_empty_page(device: &DeviceInfo, name: Option<String>) -> Page {
 pub fn delete_page_images(device_id: &str, profile_id: &str, page: &Page) {
 	let images_root = config_dir().join("images").join(device_id).join(profile_id);
 	for instance in page.keys.iter().flatten().chain(page.sliders.iter().flatten()).chain(page.infobars.iter().flatten()) {
-		let dir = images_root.join(format!("{}.{}.{}.{}", instance.context.page, instance.context.controller, instance.context.position, instance.context.index));
+		let dir = images_root.join(format!(
+			"{}.{}.{}.{}",
+			instance.context.address(),
+			instance.context.controller,
+			instance.context.position,
+			instance.context.index
+		));
 		let _ = fs::remove_dir_all(dir);
 		if let Some(children) = &instance.children {
 			for child in children {
-				let cdir = images_root.join(format!("{}.{}.{}.{}", child.context.page, child.context.controller, child.context.position, child.context.index));
+				let cdir = images_root.join(format!("{}.{}.{}.{}", child.context.address(), child.context.controller, child.context.position, child.context.index));
 				let _ = fs::remove_dir_all(cdir);
 			}
 		}
@@ -545,6 +594,44 @@ pub fn delete_page_images(device_id: &str, profile_id: &str, page: &Page) {
 mod tests {
 	use super::*;
 	use crate::shared::{Action, ActionContext};
+
+	#[test]
+	fn selecting_folder_pages_keeps_the_saved_root_origin() {
+		let device = "test-device";
+		let profile = Profile {
+			id: "Work".to_owned(),
+			pages: vec![Page::default(); 3],
+			folders: [(
+				4,
+				crate::shared::Folder {
+					name: "OBS".to_owned(),
+					pages: [0, 15].map(|id| Page { id: Some(id), ..Default::default() }).to_vec(),
+					next_page_id: 16,
+				},
+			)]
+			.into(),
+			..Default::default()
+		};
+		let saved = DeviceConfig {
+			selected_profile: profile.id.clone(),
+			selected_pages: [(profile.id.clone(), 2)].into(),
+		};
+		let config = Store::new(device, std::path::Path::new("test-config"), saved).unwrap();
+		let mut selection = DeviceStores {
+			stores: [(device.to_owned(), config)].into(),
+			folder_views: HashMap::new(),
+		};
+		let root = profile.address_at(None, 2).unwrap();
+		assert_eq!(selection.active_address(device, &profile).unwrap(), root);
+		for index in 0..2 {
+			let page = profile.address_at(Some(4), index).unwrap();
+			selection.select_address(device, &profile.id, page).unwrap();
+			assert_eq!(selection.active_address(device, &profile).unwrap(), page);
+		}
+		assert_eq!(selection.get_selected_page(device, &profile.id, 3).unwrap(), 2);
+		selection.clear_folder_view(device);
+		assert_eq!(selection.active_address(device, &profile).unwrap(), root);
+	}
 
 	#[test]
 	fn update_instance_page_paths_updates_parent_and_children() {
@@ -568,6 +655,7 @@ mod tests {
 				device: "sd-1".to_owned(),
 				profile: "Default".to_owned(),
 				page: 2,
+				folder: None,
 				controller: "Keypad".to_owned(),
 				position: 0,
 				index: 1,
@@ -583,6 +671,7 @@ mod tests {
 				device: "sd-1".to_owned(),
 				profile: "Default".to_owned(),
 				page: 2,
+				folder: None,
 				controller: "Keypad".to_owned(),
 				position: 0,
 				index: 0,

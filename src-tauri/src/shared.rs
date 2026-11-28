@@ -363,13 +363,50 @@ pub struct TriggerDescription {
 
 pub const MAX_PAGES: usize = 10;
 
+pub const OPEN_FOLDER: &str = "opendeck.openfolder";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PageAddress {
+	pub folder: Option<u32>,
+	pub page: u32,
+}
+
+impl std::fmt::Display for PageAddress {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self.folder {
+			Some(folder) => write!(f, "f{folder}-{}", self.page),
+			None => write!(f, "{}", self.page),
+		}
+	}
+}
+
+impl std::str::FromStr for PageAddress {
+	type Err = anyhow::Error;
+
+	fn from_str(raw: &str) -> Result<Self, Self::Err> {
+		if let Some((folder, page)) = raw.strip_prefix('f').and_then(|value| value.split_once('-')) {
+			return Ok(Self {
+				folder: Some(folder.parse()?),
+				page: page.parse()?,
+			});
+		}
+		let page: u32 = raw.parse()?;
+		if page as usize >= MAX_PAGES {
+			bail!("page index out of bounds: {page}");
+		}
+		Ok(Self { folder: None, page })
+	}
+}
+
 /// Location metadata of a slot.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Context {
 	pub device: String,
 	pub profile: String,
 	#[serde(default)]
-	pub page: u8,
+	pub page: u32,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub folder: Option<u32>,
 	pub controller: String,
 	pub position: u8,
 }
@@ -379,7 +416,8 @@ pub struct Context {
 pub struct ActionContext {
 	pub device: String,
 	pub profile: String,
-	pub page: u8,
+	pub page: u32,
+	pub folder: Option<u32>,
 	pub controller: String,
 	pub position: u8,
 	pub index: u16,
@@ -387,7 +425,7 @@ pub struct ActionContext {
 
 impl std::fmt::Display for ActionContext {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		write!(f, "{}.{}.{}.{}.{}.{}", self.device, self.profile, self.page, self.controller, self.position, self.index)
+		write!(f, "{}.{}.{}.{}.{}.{}", self.device, self.profile, self.address(), self.controller, self.position, self.index)
 	}
 }
 
@@ -402,21 +440,19 @@ impl std::str::FromStr for ActionContext {
 		let index = u16::from_str(segments[len - 1])?;
 		let position = u8::from_str(segments[len - 2])?;
 		let controller = segments[len - 3].to_owned();
-		let (device, profile, page) = if len >= 6 {
-			let page = u8::from_str(segments[len - 4])?;
-			if page as usize >= MAX_PAGES {
-				bail!("page index out of bounds: {}", page);
-			}
+		let (device, profile, address) = if len >= 6 {
+			let address: PageAddress = segments[len - 4].parse()?;
 			let device = segments[0].to_owned();
 			let profile = segments[1..len - 4].join(".");
-			(device, profile, page)
+			(device, profile, address)
 		} else {
-			(segments[0].to_owned(), segments[1].to_owned(), 0)
+			(segments[0].to_owned(), segments[1].to_owned(), PageAddress::default())
 		};
 		Ok(Self {
 			device,
 			profile,
-			page,
+			page: address.page,
+			folder: address.folder,
 			controller,
 			position,
 			index,
@@ -424,12 +460,27 @@ impl std::str::FromStr for ActionContext {
 	}
 }
 
+impl Context {
+	pub fn address(&self) -> PageAddress {
+		PageAddress { folder: self.folder, page: self.page }
+	}
+
+	pub fn is_folder_back(&self) -> bool {
+		self.folder.is_some() && self.controller == "Keypad" && self.position == 0
+	}
+}
+
 impl ActionContext {
+	pub fn address(&self) -> PageAddress {
+		PageAddress { folder: self.folder, page: self.page }
+	}
+
 	pub fn from_context(context: Context, index: u16) -> Self {
 		Self {
 			device: context.device,
 			profile: context.profile,
 			page: context.page,
+			folder: context.folder,
 			controller: context.controller,
 			position: context.position,
 			index,
@@ -443,6 +494,7 @@ impl From<ActionContext> for Context {
 			device: value.device,
 			profile: value.profile,
 			page: value.page,
+			folder: value.folder,
 			controller: value.controller,
 			position: value.position,
 		}
@@ -469,6 +521,8 @@ pub struct ActionInstance {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Page {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub id: Option<u32>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub name: Option<String>,
 	pub keys: Vec<Option<ActionInstance>>,
 	pub sliders: Vec<Option<ActionInstance>>,
@@ -477,12 +531,72 @@ pub struct Page {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+pub struct Folder {
+	pub name: String,
+	pub pages: Vec<Page>,
+	pub next_page_id: u32,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Profile {
 	pub id: String,
 	pub pages: Vec<Page>,
+	#[serde(default)]
+	pub folders: std::collections::BTreeMap<u32, Folder>,
+	#[serde(default)]
+	pub next_folder_id: u32,
 
 	#[serde(skip)]
 	pub stale: bool,
+}
+
+impl Profile {
+	pub fn pages_in(&self, folder: Option<u32>) -> Option<&[Page]> {
+		match folder {
+			Some(id) => self.folders.get(&id).map(|folder| folder.pages.as_slice()),
+			None => Some(&self.pages),
+		}
+	}
+
+	pub fn pages_in_mut(&mut self, folder: Option<u32>) -> Option<&mut Vec<Page>> {
+		match folder {
+			Some(id) => self.folders.get_mut(&id).map(|folder| &mut folder.pages),
+			None => Some(&mut self.pages),
+		}
+	}
+
+	pub fn address_at(&self, folder: Option<u32>, index: u8) -> Option<PageAddress> {
+		let page = self.pages_in(folder)?.get(index as usize)?;
+		Some(PageAddress {
+			folder,
+			page: page.id.unwrap_or(u32::from(index)),
+		})
+	}
+
+	pub fn page_index(&self, address: PageAddress) -> Option<usize> {
+		let pages = self.pages_in(address.folder)?;
+		match address.folder {
+			Some(_) => pages.iter().position(|page| page.id == Some(address.page)),
+			None => ((address.page as usize) < pages.len()).then_some(address.page as usize),
+		}
+	}
+
+	pub fn page_at(&self, address: PageAddress) -> Option<&Page> {
+		self.pages_in(address.folder)?.get(self.page_index(address)?)
+	}
+
+	pub fn page_at_mut(&mut self, address: PageAddress) -> Option<&mut Page> {
+		let index = self.page_index(address)?;
+		self.pages_in_mut(address.folder)?.get_mut(index)
+	}
+
+	pub fn all_pages(&self) -> impl Iterator<Item = &Page> {
+		self.pages.iter().chain(self.folders.values().flat_map(|folder| &folder.pages))
+	}
+
+	pub fn all_pages_mut(&mut self) -> impl Iterator<Item = &mut Page> {
+		self.pages.iter_mut().chain(self.folders.values_mut().flat_map(|folder| &mut folder.pages))
+	}
 }
 
 /// A map of category names to a list of actions in that category.
@@ -545,6 +659,17 @@ pub static CATEGORIES: LazyLock<RwLock<HashMap<String, Category>>> = LazyLock::n
 					}
 				))
 				.unwrap(),
+				serde_json::from_value(serde_json::json!({
+					"name": "Open Folder",
+					"icon": "opendeck/open-folder.svg",
+					"plugin": "opendeck",
+					"uuid": OPEN_FOLDER,
+					"tooltip": "Open a folder in the current profile",
+					"controllers": ["Keypad"],
+					"states": [{"image": "opendeck/open-folder.svg"}],
+					"supported_in_multi_actions": false
+				}))
+				.unwrap(),
 				serde_json::from_value(serde_json::json!(
 					{
 						"name": "Go to Page",
@@ -575,6 +700,7 @@ mod tests {
 			device: "sd-123".to_owned(),
 			profile: "Work/Main".to_owned(),
 			page: 3,
+			folder: None,
 			controller: "Keypad".to_owned(),
 			position: 7,
 			index: 1,

@@ -1,8 +1,9 @@
 use super::PayloadEvent;
 
+use crate::events::frontend::profiles::{Navigation, clamp_swipe_page, emit_page_visibility, navigate};
 use crate::plugins::DEVICE_NAMESPACES;
 use crate::shared::DEVICES;
-use crate::store::profiles::get_device_profiles;
+use crate::store::profiles::{active_page, get_device_profiles};
 
 use serde::Deserialize;
 
@@ -26,20 +27,9 @@ pub async fn register_device(uuid: &str, mut event: PayloadEvent<crate::shared::
 		crate::events::frontend::update_devices().await;
 
 		let mut locks = crate::store::profiles::acquire_locks_mut().await;
-		let selected_profile = locks.device_stores.get_selected_profile(&event.payload.id)?;
-		let page_count = locks.profile_stores.get_profile_store(&DEVICES.get(&event.payload.id).unwrap(), &selected_profile)?.value.pages.len();
-		let selected_page = locks.device_stores.get_selected_page(&event.payload.id, &selected_profile, page_count)? as usize;
-		let profile = locks.profile_stores.get_profile_store(&DEVICES.get(&event.payload.id).unwrap(), &selected_profile)?;
-		if let Some(page) = profile.value.pages.get(selected_page) {
-			for instance in page
-				.keys
-				.iter()
-				.flatten()
-				.chain(page.sliders.iter().flatten())
-				.chain(page.infobars.iter().flatten())
-			{
-				let _ = crate::events::outbound::will_appear::will_appear(instance).await;
-			}
+		let (profile, address) = active_page(&event.payload.id, &locks.profile_stores, &mut locks.device_stores)?;
+		if let Some(page) = profile.page_at(address) {
+			emit_page_visibility(page, true).await;
 		}
 
 		use tauri_plugin_aptabase::EventTracker;
@@ -62,21 +52,14 @@ pub async fn deregister_device(uuid: &str, event: PayloadEvent<String>) -> Resul
 
 		let mut locks = crate::store::profiles::acquire_locks_mut().await;
 
-		let selected_profile = locks.device_stores.get_selected_profile(&event.payload)?;
-		let page_count = locks.profile_stores.get_profile_store(&DEVICES.get(&event.payload).unwrap(), &selected_profile)?.value.pages.len();
-		let selected_page = locks.device_stores.get_selected_page(&event.payload, &selected_profile, page_count)? as usize;
-		let profile = locks.profile_stores.get_profile_store(&DEVICES.get(&event.payload).unwrap(), &selected_profile)?;
-		if let Some(page) = profile.value.pages.get(selected_page) {
-			for instance in page
-				.keys
-				.iter()
-				.flatten()
-				.chain(page.sliders.iter().flatten())
-				.chain(page.infobars.iter().flatten())
-			{
-				let _ = crate::events::outbound::will_appear::will_disappear(instance, false).await;
-			}
+		let (profile, address) = active_page(&event.payload, &locks.profile_stores, &mut locks.device_stores)?;
+		if let Some(page) = profile.page_at(address) {
+			emit_page_visibility(page, false).await;
 		}
+
+		locks.device_stores.clear_folder_view(&event.payload);
+		crate::events::outbound::keypad::clear_presses(&event.payload);
+		crate::events::outbound::encoder::clear_presses(&event.payload);
 
 		// Flush any pending profile writes before removing the device.
 		if let Err(error) = crate::store::profiles::save_profile_now(&event.payload, &mut locks).await {
@@ -178,18 +161,15 @@ pub async fn touchscreen_swipe(event: PayloadEvent<TouchscreenSwipePayload>) -> 
 	if crate::device_sleep::note_activity(&event.payload.device).await.unwrap_or(false) {
 		return Ok(());
 	}
-	let (current_page, page_count) = {
-		let mut locks = crate::store::profiles::acquire_locks_mut().await;
-		let selected_profile = locks.device_stores.get_selected_profile(&event.payload.device)?;
-		let page_count = DEVICES
-			.get(&event.payload.device)
-			.and_then(|d| locks.profile_stores.get_profile_store(&d, &selected_profile).ok().map(|s| s.value.pages.len()))
-			.unwrap_or(1);
-		let current_page = locks.device_stores.get_selected_page(&event.payload.device, &selected_profile, page_count)?;
-		(current_page, page_count)
-	};
-	if let Some(target) = crate::events::frontend::profiles::clamp_swipe_page(current_page, event.payload.start, event.payload.end, page_count) {
-		crate::events::frontend::profiles::switch_page(&event.payload.device, target).await?;
+	let device = &event.payload.device;
+	let mut locks = crate::store::profiles::acquire_locks_mut().await;
+	let (profile, address) = active_page(device, &locks.profile_stores, &mut locks.device_stores)?;
+	let id = profile.id.clone();
+	let index = profile.page_index(address).unwrap() as u8;
+	let count = profile.pages_in(address.folder).unwrap().len();
+	drop(locks);
+	if let Some(target) = clamp_swipe_page(index, event.payload.start, event.payload.end, count) {
+		navigate(device, Some((&id, address)), Navigation::Page(target)).await?;
 	}
 	Ok(())
 }

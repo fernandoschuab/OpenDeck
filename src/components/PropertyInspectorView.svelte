@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { ActionInstance } from "$lib/ActionInstance";
 	import type { DeviceInfo } from "$lib/DeviceInfo";
-	import type { Profile } from "$lib/Profile";
+	import { pagesIn, type Profile } from "$lib/Profile";
 
 	import { parseActionContext } from "$lib/Context";
 	import { t } from "$lib/i18n";
@@ -19,6 +19,7 @@
 	export let device: DeviceInfo;
 	export let profile: Profile;
 	export let selectedPage: number = 0;
+	export let selectedFolder: number | undefined = undefined;
 
 	async function iframeOnLoad(event: Event, instance: ActionInstance) {
 		const iframe = iframes[instance.context] ?? event.target;
@@ -164,7 +165,8 @@
 	});
 
 	const nonNull = <T,>(o: T | null): o is T => o != null;
-	$: activePage = profile.pages[selectedPage] ?? profile.pages[0];
+	$: pages = pagesIn(profile, selectedFolder);
+	$: activePage = pages[selectedPage] ?? pages[0];
 	$: instances = activePage
 		? activePage.keys
 				.filter(nonNull)
@@ -177,10 +179,26 @@
 			? instances.find((i) => i.context == $inspectedInstance && i.action.uuid == "opendeck.gotopage")
 			: undefined;
 
-	async function updateGotoPage(instance: ActionInstance, pageIndex: number) {
-		const settings = { ...(instance.settings ?? {}), page: pageIndex };
-		instance.settings = settings;
-		await invoke("set_instance_settings", { context: instance.context, settings });
+	$: inspectedOpenFolder = typeof $inspectedInstance === "string"
+		? instances.find((instance) => instance.context === $inspectedInstance && instance.action.uuid === "opendeck.openfolder")
+		: undefined;
+	$: gotoTarget = selectedFolder === undefined
+		? inspectedGotoPage?.settings?.page ?? 0
+		: inspectedGotoPage?.settings?.pageId ?? pages[0]?.id;
+	let settingsError = "";
+	$: if ($inspectedInstance) settingsError = "";
+
+	async function updateSettings(instance: ActionInstance, key: string, value: number | null) {
+		const settings = { ...(instance.settings ?? {}), [key]: value };
+		settingsError = "";
+		try {
+			await invoke("set_instance_settings", { context: instance.context, settings });
+			instance.settings = settings;
+			profile = profile;
+		} catch (error) {
+			console.error("Failed to save navigation action", error);
+			settingsError = $t("folders.error");
+		}
 	}
 
 	listen("plugin_reloaded", ({ payload }: { payload: string }) => {
@@ -216,15 +234,40 @@
 			<label for="gotopage-select" class="font-medium text-neutral-300">{$t("goto_page.label")}</label>
 			<select
 				id="gotopage-select"
-				value={inspectedGotoPage.settings?.page ?? 0}
-				on:change={(e) => updateGotoPage(inspectedGotoPage, parseInt(e.currentTarget.value, 10))}
+				value={gotoTarget}
+				on:change={(e) => updateSettings(inspectedGotoPage, selectedFolder === undefined ? "page" : "pageId", Number(e.currentTarget.value))}
 				class="px-3 py-1.5 bg-neutral-900 text-neutral-200 border border-neutral-600 rounded-md"
 			>
-				{#each profile.pages as page, index}
-					<option value={index}>{page.name ? `${index + 1} · ${page.name}` : $t("goto_page.page_n", { n: index + 1 })}</option>
+				{#if !pages.some((page, index) => (page.id ?? index) === gotoTarget)}
+					<option value={gotoTarget} disabled>{$t("folders.missing_page")}</option>
+				{/if}
+				{#each pages as page, index}
+					<option value={page.id ?? index}>{page.name ? `${index + 1} · ${page.name}` : $t("goto_page.page_n", { n: index + 1 })}</option>
 				{/each}
 			</select>
 		</div>
+	{/if}
+	{#if inspectedOpenFolder}
+		<div class="flex flex-wrap items-center gap-3 p-4 text-sm text-neutral-200">
+			<label for="folder-target" class="font-medium text-neutral-300">{$t("folders.target")}</label>
+			<select
+				id="folder-target"
+				value={inspectedOpenFolder.settings?.folder ?? ""}
+				on:change={(event) => updateSettings(inspectedOpenFolder, "folder", event.currentTarget.value === "" ? null : Number(event.currentTarget.value))}
+				class="min-w-0 max-w-full rounded-md border border-neutral-600 bg-neutral-900 px-3 py-1.5"
+			>
+				<option value="">{$t("folders.choose")}</option>
+				{#each Object.entries(profile.folders) as [id, folder] (id)}
+					<option value={Number(id)}>{folder.name}</option>
+				{/each}
+			</select>
+			{#if Object.keys(profile.folders).length === 0}
+				<p class="w-full text-neutral-300">{$t("folders.empty")}</p>
+			{/if}
+		</div>
+	{/if}
+	{#if settingsError}
+		<p role="alert" class="px-4 text-sm text-red-300">{settingsError}</p>
 	{/if}
 	{#each instances as instance (instance.context)}
 		{#if instance.action.property_inspector}

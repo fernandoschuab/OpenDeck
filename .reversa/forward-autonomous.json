@@ -1,38 +1,24 @@
 {
   "schema-version": 1,
-  "started-at": "2026-11-27T19:40:00Z",
+  "started-at": "2026-11-28T14:14:39.170916+00:00",
   "status": "done",
   "answers": {
     "target": "sync",
-    "doubts": "chat",
+    "doubts": "file",
     "optional-stages": false,
     "on-failure": "stop"
   },
   "queue": [
     {
-      "item": "001-multipage-core-store",
-      "feature-dir": "_reversa_forward/001-multipage-core-store",
+      "item": "004-pastas-multipagina",
+      "feature-dir": "_reversa_forward/004-pastas-multipagina",
       "status": "done",
       "last-stage": "done",
-      "note": "10/10 ações concluídas, 6 testes aprovados, sync gerado."
-    },
-    {
-      "item": "002-multipage-events-navigation",
-      "feature-dir": "_reversa_forward/002-multipage-events-navigation",
-      "status": "done",
-      "last-stage": "done",
-      "note": "10/10 ações concluídas, 9 testes aprovados, sync gerado."
-    },
-    {
-      "item": "003-multipage-frontend-ui",
-      "feature-dir": "_reversa_forward/003-multipage-frontend-ui",
-      "status": "done",
-      "last-stage": "done",
-      "note": "10/10 ações concluídas, deno check aprovado, sync gerado."
+      "note": "5/5 ações concluídas, 12 testes Rust, check/build Deno e editor com IPC simulado aprovados."
     }
   ],
   "warnings": [
-    "allowLegacyEdits=true com allowedPaths=[] (liberação irrestrita)",
-    "deno task check/build não rodaram por ausência de node_modules (requer deno install)"
+    "allowLegacyEdits=true com allowedPaths=[]",
+    "Validação em hardware físico pendente. Build passou com avisos do bundler."
   ]
 }

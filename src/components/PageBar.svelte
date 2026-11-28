@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { DeviceInfo } from "$lib/DeviceInfo";
-	import type { Page, Profile } from "$lib/Profile";
+	import { pagesIn, type Page, type Profile } from "$lib/Profile";
 
 	import Plus from "phosphor-svelte/lib/Plus";
 	import Trash from "phosphor-svelte/lib/Trash";
@@ -16,6 +16,9 @@
 	export let device: DeviceInfo;
 	export let profile: Profile;
 	export let selectedPage: number;
+	export let folder: number | undefined;
+
+	$: pages = pagesIn(profile, folder);
 
 	const MAX_PAGES = 10;
 	let editingPage: number | null = null;
@@ -25,6 +28,22 @@
 	let contextMenuPos = { x: 0, y: 0 };
 	let hoverTimer: ReturnType<typeof setTimeout> | null = null;
 	let tabListEl: HTMLDivElement;
+	let busy = false;
+	let error = "";
+
+	async function run(action: () => Promise<void>) {
+		if (busy) return;
+		busy = true;
+		error = "";
+		try {
+			await action();
+		} catch (cause) {
+			console.error("Page operation failed", cause);
+			error = $t("page_bar.error");
+		} finally {
+			busy = false;
+		}
+	}
 
 	function clearSelection() {
 		$inspectedInstance = null;
@@ -34,17 +53,19 @@
 	}
 
 	async function selectPage(index: number) {
-		if (index < 0 || index >= profile.pages.length || index === selectedPage) return;
+		if (index < 0 || index >= pages.length || index === selectedPage) return;
 		clearSelection();
-		selectedPage = await invoke<number>("set_selected_page", { device: device.id, page: index });
+		await run(async () => {
+			await invoke("set_selected_page", { device: device.id, profileId: profile.id, page: index, folder: folder ?? null });
+		});
 	}
 
 	async function addPage() {
-		if (profile.pages.length >= MAX_PAGES) return;
+		if (pages.length >= MAX_PAGES) return;
 		clearSelection();
-		const updated = await invoke<Profile>("create_page", { device: device.id, name: null });
-		profile = updated;
-		selectedPage = updated.pages.length - 1;
+		await run(async () => {
+			profile = await invoke<Profile>("create_page", { device: device.id, profileId: profile.id, name: null, folder: folder ?? null });
+		});
 	}
 
 	function pageHasActions(page: Page): boolean {
@@ -52,9 +73,10 @@
 	}
 
 	async function removePage(index: number) {
-		if (profile.pages.length <= 1) return;
+		if (pages.length <= 1) return;
 		contextMenuPage = null;
-		const page = profile.pages[index];
+		const page = pages[index];
+		const profileId = profile.id;
 		if (page && pageHasActions(page)) {
 			const label = page.name ? `${index + 1} · ${page.name}` : `${index + 1}`;
 			const confirmed = await ask($t("page_bar.delete_confirm", { name: label }), {
@@ -64,17 +86,15 @@
 			if (!confirmed) return;
 		}
 		clearSelection();
-		const updated = await invoke<Profile>("delete_page", { device: device.id, page: index });
-		profile = updated;
-		if (selectedPage >= updated.pages.length) {
-			selectedPage = updated.pages.length - 1;
-		}
+		await run(async () => {
+			profile = await invoke<Profile>("delete_page", { device: device.id, profileId, page: index, folder: folder ?? null });
+		});
 	}
 
 	async function startRename(index: number) {
 		contextMenuPage = null;
 		editingPage = index;
-		editName = profile.pages[index]?.name ?? "";
+		editName = pages[index]?.name ?? "";
 		await tick();
 		editInput?.focus();
 		editInput?.select();
@@ -84,19 +104,24 @@
 		if (editingPage === null) return;
 		const idx = editingPage;
 		editingPage = null;
-		const updated = await invoke<Profile>("rename_page", {
-			device: device.id,
-			page: idx,
-			name: editName.trim() || null,
+		await run(async () => {
+			profile = await invoke<Profile>("rename_page", {
+				device: device.id,
+				profileId: profile.id,
+				page: idx,
+				folder: folder ?? null,
+				name: editName.trim() || null,
+			});
 		});
-		profile = updated;
 	}
 
 	async function reorderPage(fromPage: number, toPage: number) {
-		if (fromPage === toPage || toPage < 0 || toPage >= profile.pages.length) return;
+		if (fromPage === toPage || toPage < 0 || toPage >= pages.length) return;
 		contextMenuPage = null;
 		clearSelection();
-		profile = await invoke<Profile>("reorder_pages", { device: device.id, fromPage, toPage });
+		await run(async () => {
+			profile = await invoke<Profile>("reorder_pages", { device: device.id, profileId: profile.id, fromPage, toPage, folder: folder ?? null });
+		});
 	}
 
 	function handleTabDragStart(event: DragEvent, index: number) {
@@ -145,18 +170,18 @@
 		if (editingPage !== null) return;
 		if (event.key === "ArrowRight") {
 			event.preventDefault();
-			const next = (index + 1) % profile.pages.length;
+			const next = (index + 1) % pages.length;
 			(tabListEl?.querySelectorAll("[role='tab']")[next] as HTMLElement)?.focus();
 			selectPage(next);
 		} else if (event.key === "ArrowLeft") {
 			event.preventDefault();
-			const prev = (index - 1 + profile.pages.length) % profile.pages.length;
+			const prev = (index - 1 + pages.length) % pages.length;
 			(tabListEl?.querySelectorAll("[role='tab']")[prev] as HTMLElement)?.focus();
 			selectPage(prev);
 		} else if (event.key === "F2") {
 			event.preventDefault();
 			startRename(index);
-		} else if (event.key === "Delete" && profile.pages.length > 1) {
+		} else if (event.key === "Delete" && pages.length > 1) {
 			event.preventDefault();
 			removePage(index);
 		}
@@ -173,8 +198,13 @@
 	}}
 />
 
-<div class="flex flex-row items-center justify-center gap-1.5 px-4 pb-3 pt-1 select-none" bind:this={tabListEl} role="tablist" aria-label={$t("page_bar.label")}>
-	{#each profile.pages as page, index}
+<div
+	class="flex flex-wrap items-center justify-center gap-1.5 px-4 pb-3 pt-1 select-none"
+	bind:this={tabListEl}
+	role="tablist"
+	aria-label={$t("page_bar.label")}
+>
+	{#each pages as page, index}
 		{#if editingPage === index}
 			<input
 				bind:this={editInput}
@@ -195,7 +225,7 @@
 					aria-selected={selectedPage === index}
 					aria-label={page.name ? `${$t("page_bar.page_n", { n: index + 1 })}: ${page.name}` : $t("page_bar.page_n", { n: index + 1 })}
 					tabindex={selectedPage === index ? 0 : -1}
-					draggable={profile.pages.length > 1}
+					draggable={pages.length > 1}
 					class="px-3 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer {selectedPage === index
 						? 'bg-neutral-700 text-white border-blue-500'
 						: 'bg-neutral-800 text-neutral-400 border-neutral-700 hover:bg-neutral-700/70 hover:text-neutral-200'}"
@@ -219,7 +249,7 @@
 
 	<button
 		type="button"
-		disabled={profile.pages.length >= MAX_PAGES}
+		disabled={busy || pages.length >= MAX_PAGES}
 		title={$t("page_bar.add")}
 		aria-label={$t("page_bar.add")}
 		class="p-1.5 rounded-md border border-neutral-700 bg-neutral-800 text-neutral-300 hover:bg-neutral-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
@@ -228,6 +258,10 @@
 		<Plus size={14} />
 	</button>
 </div>
+
+{#if error}
+	<p role="alert" class="px-4 pb-2 text-center text-sm text-red-300">{error}</p>
+{/if}
 
 {#if contextMenuPage !== null}
 	{@const menuPage = contextMenuPage}
@@ -250,13 +284,16 @@
 				<span>{$t("page_bar.move_left")}</span>
 			</button>
 		{/if}
-		{#if menuPage < profile.pages.length - 1}
+		{#if menuPage < pages.length - 1}
 			<button class="flex items-center gap-2 w-full px-3 py-2 hover:bg-neutral-700 cursor-pointer" on:click={() => reorderPage(menuPage, menuPage + 1)}>
 				<span>{$t("page_bar.move_right")}</span>
 			</button>
 		{/if}
-		{#if profile.pages.length > 1}
-			<button class="flex items-center gap-2 w-full px-3 py-2 text-red-400 hover:bg-neutral-700 rounded-b-lg cursor-pointer" on:click={() => removePage(menuPage)}>
+		{#if pages.length > 1}
+			<button
+				class="flex items-center gap-2 w-full px-3 py-2 text-red-400 hover:bg-neutral-700 rounded-b-lg cursor-pointer"
+				on:click={() => removePage(menuPage)}
+			>
 				<Trash size={14} />
 				<span>{$t("page_bar.delete")}</span>
 			</button>

@@ -162,5 +162,21 @@
 	"settings.sleep_when_computer_locked": "Sleep when computer is locked:",
 	"settings.sleep_when_computer_locked.tooltip": "If this option is enabled, devices will enter sleep mode when the computer locks and all key presses will be suppressed until it is unlocked.",
 	"settings.statistics": "Contribute statistics:",
-	"settings.updatecheck": "Check for updates:"
+	"settings.updatecheck": "Check for updates:",
+	"page_bar.error": "Page operation failed. Try again.",
+	"folders.manage": "Folders",
+	"folders.folder": "Folder",
+	"folders.new": "New folder",
+	"folders.name": "Folder name",
+	"folders.create": "Create",
+	"folders.rename": "Rename",
+	"folders.open": "Open",
+	"folders.delete": "Delete folder",
+	"folders.delete_confirm": "Delete “{{name}}”, all its pages, and their actions?",
+	"folders.back": "Back to profile",
+	"folders.error": "Folder operation failed. Try again.",
+	"folders.target": "Folder to open",
+	"folders.choose": "Choose a folder",
+	"folders.empty": "Create a folder from Folders, then select it here.",
+	"folders.missing_page": "Page unavailable"
 }

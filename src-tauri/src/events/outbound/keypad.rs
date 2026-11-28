@@ -1,8 +1,9 @@
 use super::{GenericInstancePayload, send_to_plugin};
 
 use crate::events::frontend::instances::{key_moved, update_state};
-use crate::shared::{ActionContext, Context};
-use crate::store::profiles::{acquire_locks_mut, get_slot_mut, mark_profile_stale};
+use crate::events::frontend::profiles::{Navigation, native_page_target, navigate};
+use crate::shared::{ActionContext, Context, OPEN_FOLDER};
+use crate::store::profiles::{acquire_locks_mut, active_page, get_slot_mut, mark_profile_stale};
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -13,19 +14,14 @@ use tauri::Manager;
 
 static KEY_DOWN_TARGETS: LazyLock<DashMap<(String, u8), Context>> = LazyLock::new(DashMap::new);
 
-fn resolve_native_page_target(uuid: &str, settings: &serde_json::Value, current_page: u8, page_count: usize) -> Option<Result<u8, ()>> {
-	match uuid {
-		"opendeck.nextpage" => Some(Ok(crate::events::frontend::profiles::wrap_page(current_page, 1, page_count))),
-		"opendeck.prevpage" => Some(Ok(crate::events::frontend::profiles::wrap_page(current_page, -1, page_count))),
-		"opendeck.gotopage" => {
-			let target = settings.get("page").and_then(|v| v.as_u64()).unwrap_or(0);
-			if target < page_count as u64 {
-				Some(Ok(target as u8))
-			} else {
-				Some(Err(()))
-			}
-		}
-		_ => None,
+pub fn clear_presses(device: &str) {
+	KEY_DOWN_TARGETS.retain(|(id, _), _| id != device);
+}
+
+fn show_alert(context: ActionContext) {
+	if let Some(window) = crate::APP_HANDLE.get().and_then(|app| app.get_webview_window("main")) {
+		use tauri::Emitter;
+		let _ = window.emit("show_alert", context);
 	}
 }
 
@@ -40,22 +36,21 @@ struct KeyEvent {
 
 pub async fn key_down(device: &str, key: u8) -> Result<(), anyhow::Error> {
 	let mut locks = acquire_locks_mut().await;
-	let selected_profile = locks.device_stores.get_selected_profile(device)?;
-	let page_count = crate::shared::DEVICES
-		.get(device)
-		.and_then(|d| locks.profile_stores.get_profile_store(&d, &selected_profile).ok().map(|s| s.value.pages.len()))
-		.unwrap_or(1);
-	let selected_page = locks.device_stores.get_selected_page(device, &selected_profile, page_count)?;
+	let (profile, address) = active_page(device, &locks.profile_stores, &mut locks.device_stores)?;
 	let context = Context {
 		device: device.to_owned(),
-		profile: selected_profile.to_owned(),
-		page: selected_page,
+		profile: profile.id.clone(),
+		page: address.page,
+		folder: address.folder,
 		controller: "Keypad".to_owned(),
 		position: key,
 	};
 
 	let _ = key_moved(crate::APP_HANDLE.get().unwrap(), context.clone(), true).await;
 	KEY_DOWN_TARGETS.insert((device.to_owned(), key), context.clone());
+	if context.is_folder_back() {
+		return Ok(());
+	}
 
 	let Some(instance) = get_slot_mut(&context, &mut locks).await? else { return Ok(()) };
 	if instance.action.uuid == "opendeck.multiaction" {
@@ -72,23 +67,17 @@ pub async fn key_down(device: &str, key: u8) -> Result<(), anyhow::Error> {
 		for (i, child) in children.iter().enumerate() {
 			if matches!(child.action.uuid.as_str(), "opendeck.nextpage" | "opendeck.prevpage" | "opendeck.gotopage") {
 				let mut locks = acquire_locks_mut().await;
-				let page_count = crate::shared::DEVICES
-					.get(device)
-					.and_then(|d| locks.profile_stores.get_profile_store(&d, &selected_profile).ok().map(|s| s.value.pages.len()))
-					.unwrap_or(1);
-				let current_page = locks.device_stores.get_selected_page(device, &selected_profile, page_count).unwrap_or(0);
-				drop(locks);
-				match resolve_native_page_target(&child.action.uuid, &child.settings, current_page, page_count) {
-					Some(Ok(target)) => {
-						let _ = crate::events::frontend::profiles::switch_page(device, target).await;
-					}
-					Some(Err(())) => {
-						if let Some(window) = crate::APP_HANDLE.get().and_then(|a| a.get_webview_window("main")) {
-							use tauri::Emitter;
-							let _ = window.emit("show_alert", child.context.clone());
+				let (profile, current) = active_page(device, &locks.profile_stores, &mut locks.device_stores)?;
+				if profile.id == context.profile && current.folder == context.folder {
+					let target = native_page_target(&child.action.uuid, &child.settings, profile, current);
+					drop(locks);
+					match target {
+						Some(Ok(target)) => {
+							navigate(device, Some((&context.profile, current)), Navigation::Page(target)).await?;
 						}
+						Some(Err(())) => show_alert(child.context.clone()),
+						None => {}
 					}
-					None => {}
 				}
 			} else {
 				send_to_plugin(
@@ -158,7 +147,7 @@ pub async fn key_down(device: &str, key: u8) -> Result<(), anyhow::Error> {
 			},
 		)
 		.await?;
-	} else {
+	} else if instance.action.uuid != OPEN_FOLDER {
 		send_to_plugin(
 			&instance.action.plugin,
 			&KeyEvent {
@@ -177,16 +166,12 @@ pub async fn key_down(device: &str, key: u8) -> Result<(), anyhow::Error> {
 
 pub async fn key_up(device: &str, key: u8) -> Result<(), anyhow::Error> {
 	let mut locks = acquire_locks_mut().await;
-	let selected_profile = locks.device_stores.get_selected_profile(device)?;
-	let page_count = crate::shared::DEVICES
-		.get(device)
-		.and_then(|d| locks.profile_stores.get_profile_store(&d, &selected_profile).ok().map(|s| s.value.pages.len()))
-		.unwrap_or(1);
-	let selected_page = locks.device_stores.get_selected_page(device, &selected_profile, page_count)?;
+	let (profile, address) = active_page(device, &locks.profile_stores, &mut locks.device_stores)?;
 	let context = Context {
 		device: device.to_owned(),
-		profile: selected_profile.to_owned(),
-		page: selected_page,
+		profile: profile.id.clone(),
+		page: address.page,
+		folder: address.folder,
 		controller: "Keypad".to_owned(),
 		position: key,
 	};
@@ -199,10 +184,39 @@ pub async fn key_up(device: &str, key: u8) -> Result<(), anyhow::Error> {
 		return Ok(());
 	}
 
+	if context.is_folder_back() {
+		drop(locks);
+		navigate(device, Some((&context.profile, address)), Navigation::Back).await?;
+		return Ok(());
+	}
+	let slot = profile.page_at(address).and_then(|page| page.keys.get(key as usize)).and_then(Option::as_ref);
+	let Some(snapshot) = slot else { return Ok(()) };
+	if snapshot.action.uuid == OPEN_FOLDER {
+		let target = snapshot
+			.settings
+			.get("folder")
+			.and_then(serde_json::Value::as_u64)
+			.and_then(|id| u32::try_from(id).ok())
+			.filter(|id| profile.folders.contains_key(id));
+		if let Some(folder) = target {
+			drop(locks);
+			navigate(device, Some((&context.profile, address)), Navigation::Folder(folder)).await?;
+		} else {
+			show_alert(snapshot.context.clone());
+		}
+		return Ok(());
+	}
+	let native_instance = if snapshot.action.uuid == "opendeck.toggleaction" {
+		snapshot.children.as_ref().and_then(|children| children.get(snapshot.current_state as usize))
+	} else {
+		Some(snapshot)
+	};
+	let pending_page_switch =
+		native_instance.and_then(|instance| native_page_target(&instance.action.uuid, &instance.settings, profile, address).map(|target| target.map_err(|()| instance.context.clone())));
+
 	let slot = get_slot_mut(&context, &mut locks).await?;
 	let Some(instance) = slot else { return Ok(()) };
 
-	let mut pending_page_switch: Option<Result<u8, ActionContext>> = None;
 	let instance_context = instance.context.clone();
 
 	if instance.action.uuid == "opendeck.toggleaction" {
@@ -212,9 +226,7 @@ pub async fn key_up(device: &str, key: u8) -> Result<(), anyhow::Error> {
 			return Ok(());
 		}
 		let child = &children[index];
-		if let Some(res) = resolve_native_page_target(&child.action.uuid, &child.settings, selected_page, page_count) {
-			pending_page_switch = Some(res.map_err(|_| child.context.clone()));
-		} else {
+		if pending_page_switch.is_none() {
 			send_to_plugin(
 				&child.action.plugin,
 				&KeyEvent {
@@ -228,26 +240,22 @@ pub async fn key_up(device: &str, key: u8) -> Result<(), anyhow::Error> {
 			.await?;
 		}
 		instance.current_state = ((index + 1) % instance.children.as_ref().unwrap().len()) as u16;
-	} else if instance.action.uuid != "opendeck.multiaction" {
-		if let Some(res) = resolve_native_page_target(&instance.action.uuid, &instance.settings, selected_page, page_count) {
-			pending_page_switch = Some(res.map_err(|_| instance.context.clone()));
-		} else {
-			if instance.states.len() == 2 && !instance.action.disable_automatic_states {
-				instance.current_state = (instance.current_state + 1) % (instance.states.len() as u16);
-			}
-			send_to_plugin(
-				&instance.action.plugin,
-				&KeyEvent {
-					event: "keyUp",
-					action: instance.action.uuid.clone(),
-					context: instance.context.clone(),
-					device: instance.context.device.clone(),
-					payload: GenericInstancePayload::new(instance),
-				},
-			)
-			.await?;
+	} else if instance.action.uuid != "opendeck.multiaction" && pending_page_switch.is_none() {
+		if instance.states.len() == 2 && !instance.action.disable_automatic_states {
+			instance.current_state = (instance.current_state + 1) % (instance.states.len() as u16);
 		}
-	};
+		send_to_plugin(
+			&instance.action.plugin,
+			&KeyEvent {
+				event: "keyUp",
+				action: instance.action.uuid.clone(),
+				context: instance.context.clone(),
+				device: instance.context.device.clone(),
+				payload: GenericInstancePayload::new(instance),
+			},
+		)
+		.await?;
+	}
 
 	let _ = update_state(crate::APP_HANDLE.get().unwrap(), instance_context, &mut locks).await;
 	mark_profile_stale(device, &mut locks).await?;
@@ -256,19 +264,10 @@ pub async fn key_up(device: &str, key: u8) -> Result<(), anyhow::Error> {
 	if let Some(result) = pending_page_switch {
 		match result {
 			Ok(target) => {
-				let _ = crate::events::frontend::profiles::switch_page(device, target).await;
+				navigate(device, Some((&context.profile, address)), Navigation::Page(target)).await?;
 			}
-			Err(alert_ctx) => {
-				if let Some(window) = crate::APP_HANDLE.get().and_then(|a| {
-					use tauri::Manager;
-					a.get_webview_window("main")
-				}) {
-					use tauri::Emitter;
-					let _ = window.emit("show_alert", alert_ctx);
-				}
-			}
+			Err(context) => show_alert(context),
 		}
 	}
-
 	Ok(())
 }

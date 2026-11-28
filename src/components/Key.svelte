@@ -17,12 +17,15 @@
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { listen } from "@tauri-apps/api/event";
-	import { tick } from "svelte";
+	import { onMount, tick } from "svelte";
 
 	export let context: Context | null;
 	export let label: string = "";
 	export let tabindex: number = 0;
 	export let role: string = "gridcell";
+	export let folderName: string | undefined = undefined;
+	export let folderBack: string | undefined = undefined;
+	export let onBack: (() => Promise<void>) | undefined = undefined;
 
 	// One-way binding for slot data.
 	export let inslot: ActionInstance | null;
@@ -30,7 +33,7 @@
 	let lastInslot: ActionInstance | null | undefined;
 	const update = (inslot: ActionInstance | null) => {
 		if (inslot === lastInslot) return;
-		if (inslot && context && inslot.context.split(".")[0] != context.device) return;
+		if (inslot && context && inslot.context !== formatActionContext(context)) return;
 		lastInslot = inslot;
 		slot = inslot;
 	};
@@ -42,24 +45,65 @@
 	let pressed: boolean = false;
 
 	let state: ActionState | undefined;
-	$: {
-		if (!slot) {
-			state = undefined;
-		} else {
-			state = slot.states[slot.current_state];
-		}
-	}
+	$: baseState = slot?.states[slot.current_state];
+	$: state = folderBack
+		? {
+				image: "opendeck/folder-back.svg",
+				image_override: null,
+				image_scale: 100,
+				background_colour: "#000000",
+				name: "",
+				text: "",
+				text_override: null,
+				show: false,
+				colour: "#ffffff",
+				stroke_colour: "#000000",
+				alignment: "bottom",
+				family: "sans-serif",
+				style: "",
+				size: 12,
+				stroke_size: 2,
+				underline: false,
+			}
+		: baseState && slot?.action.uuid === "opendeck.openfolder" && folderName && !baseState.text_override
+			? { ...baseState, text: folderName, show: true, alignment: "bottom" }
+			: baseState;
 
-	listen("update_state", ({ payload }: { payload: { context: string; contents: ActionInstance | null } }) => {
-		if (payload.context == slot?.context) slot = payload.contents;
-	});
-
-	listen("key_moved", ({ payload }: { payload: { context: Context; pressed: boolean } }) => {
-		if (JSON.stringify(context) == JSON.stringify(payload.context)) pressed = payload.pressed;
+	onMount(() => {
+		const subscriptions = [
+			listen("update_state", ({ payload }: { payload: { context: string; contents: ActionInstance | null } }) => {
+				if (payload.context == slot?.context) slot = payload.contents;
+			}),
+			listen("key_moved", ({ payload }: { payload: { context: Context; pressed: boolean } }) => {
+				if (context && formatActionContext(context) === formatActionContext(payload.context)) pressed = payload.pressed;
+			}),
+			listen("show_alert", ({ payload }: { payload: string }) => {
+				if (!slot || payload != slot.context) return;
+				timeouts.forEach(clearTimeout);
+				showOk = false;
+				showAlert = true;
+				timeouts.push(setTimeout(() => (showAlert = false), 1.5e3));
+			}),
+			listen("show_ok", ({ payload }: { payload: string }) => {
+				if (!slot || payload != slot.context) return;
+				timeouts.forEach(clearTimeout);
+				showAlert = false;
+				showOk = true;
+				timeouts.push(setTimeout(() => (showOk = false), 1.5e3));
+			}),
+		];
+		return () => {
+			for (const subscription of subscriptions) void subscription.then((unlisten) => unlisten());
+			timeouts.forEach(clearTimeout);
+		};
 	});
 
 	function select(event: MouseEvent | KeyboardEvent) {
 		if (event instanceof MouseEvent && event.ctrlKey) return;
+		if (folderBack) {
+			void onBack?.();
+			return;
+		}
 		$openContextMenu = null;
 		if (!slot) {
 			$inspectedInstance = context;
@@ -74,6 +118,7 @@
 
 	function onfocus() {
 		$openContextMenu = null;
+		if (folderBack) return;
 		if (!slot) {
 			$inspectedInstance = context;
 			return;
@@ -88,7 +133,7 @@
 	let contextMenuEl: HTMLDivElement;
 	async function contextMenu(event: MouseEvent | KeyboardEvent) {
 		event.preventDefault();
-		if (!active || !context) return;
+		if (!active || !context || folderBack) return;
 		const rect = canvas.getBoundingClientRect();
 		let x = event instanceof MouseEvent && event.x ? event.x : rect.left;
 		let y = event instanceof MouseEvent && event.y ? event.y : rect.bottom;
@@ -132,20 +177,6 @@
 	let showAlert: boolean = false;
 	let showOk: boolean = false;
 	let timeouts: number[] = [];
-	listen("show_alert", ({ payload }: { payload: string }) => {
-		if (!slot || payload != slot.context) return;
-		timeouts.forEach(clearTimeout);
-		showOk = false;
-		showAlert = true;
-		timeouts.push(setTimeout(() => (showAlert = false), 1.5e3));
-	});
-	listen("show_ok", ({ payload }: { payload: string }) => {
-		if (!slot || payload != slot.context) return;
-		timeouts.forEach(clearTimeout);
-		showAlert = false;
-		showOk = true;
-		timeouts.push(setTimeout(() => (showOk = false), 1.5e3));
-	});
 
 	let canvas: HTMLCanvasElement;
 	let lock = new CanvasLock();
@@ -155,20 +186,20 @@
 	export let height: number = size;
 	$: (async () => {
 		const sl = structuredClone(slot);
-		if (!sl) {
+		if (!sl && !folderBack) {
 			const unlock = await lock.lock();
 			try {
 				const ctx = canvas?.getContext("2d");
 				if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
-				if (active) await invoke("update_image", { context, image: null });
+				if (active && context && canvas?.isConnected) await invoke("update_image", { context, image: null });
 			} finally {
 				unlock();
 			}
 		} else {
 			const unlock = await lock.lock();
 			try {
-				let fallback = sl.action.states[sl.current_state]?.image ?? sl.action.icon;
-				if (state && canvas) await renderImage(canvas, context, state, fallback, showOk, showAlert, true, active, pressed, $settings?.rotation);
+				const fallback = sl?.action.states[sl.current_state]?.image ?? sl?.action.icon ?? "opendeck/folder-back.svg";
+				if (state && canvas?.isConnected) await renderImage(canvas, context, state, fallback, showOk, showAlert, true, active, pressed, $settings?.rotation);
 			} finally {
 				unlock();
 			}
@@ -189,6 +220,7 @@
 	}
 
 	$: accessibleLabel =
+		folderBack ??
 		label + (slot ? ": " + slot.action.name + (state?.show && (state?.text_override || state?.text) ? " - " + (state.text_override || state.text) : "") : "");
 </script>
 
@@ -200,7 +232,8 @@
 		class:outline-solid={active && ((slot && $inspectedInstance == slot.context) || (context && $inspectedInstance == context))}
 		class:rounded-full!={context?.controller == "Encoder"}
 		class:rounded-lg!={context?.controller == "Infobar"}
-		class:bg-black={slot != null}
+		class:bg-black={slot != null || folderBack}
+		class:cursor-pointer={folderBack}
 		{width}
 		{height}
 		draggable={slot != null}
@@ -215,6 +248,7 @@
 		on:keydown={(e) => {
 			if (!active || !context) return;
 			if (e.key == "Enter") select(e);
+			else if (folderBack) return;
 			else if (e.key == "F2") edit();
 			else if ((e.ctrlKey || e.metaKey) && e.key == "c") copy();
 			else if ((e.ctrlKey || e.metaKey) && e.key == "v") paste();

@@ -1,5 +1,4 @@
 use crate::device_sleep::is_device_sleeping;
-use crate::encoder_layouts::generate_encoder_image;
 use crate::events::inbound;
 
 use std::collections::HashMap;
@@ -27,7 +26,7 @@ fn extract_average_colour(img: &image::DynamicImage) -> (u8, u8, u8) {
 	((r_sum / count) as u8, (g_sum / count) as u8, (b_sum / count) as u8)
 }
 
-pub async fn update_image(context: &crate::shared::Context, image: Option<&str>) -> Result<(), anyhow::Error> {
+pub async fn update_image(context: &crate::shared::Context, image: Option<&str>, encoder: Option<image::DynamicImage>) -> Result<(), anyhow::Error> {
 	if let Some(device) = ELGATO_DEVICES.read().await.get(&context.device) {
 		let kind = device.kind();
 		if !kind.is_visual() {
@@ -40,7 +39,7 @@ pub async fn update_image(context: &crate::shared::Context, image: Option<&str>)
 			let data = image.split_once(',').unwrap().1;
 			let bytes = base64::engine::general_purpose::STANDARD.decode(data)?;
 			if context.controller == "Encoder" {
-				let mut img = generate_encoder_image(context, &bytes).await?;
+				let mut img = encoder.ok_or_else(|| anyhow::anyhow!("encoder image missing"))?;
 				let Some(format) = device.kind().lcd_image_format() else {
 					return Err(anyhow::anyhow!("Failed to get LCD image format"));
 				};

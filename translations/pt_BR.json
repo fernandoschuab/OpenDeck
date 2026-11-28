@@ -162,5 +162,21 @@
 	"settings.sleep_when_computer_locked": "Suspender quando o computador estiver bloqueado:",
 	"settings.sleep_when_computer_locked.tooltip": "Se esta opção estiver ativada, os dispositivos entrarão em modo de suspensão quando o computador for bloqueado, e todos os pressionamentos de teclas serão suprimidos até ele ser desbloqueado.",
 	"settings.statistics": "Contribuir com estatísticas:",
-	"settings.updatecheck": "Verificar atualizações:"
+	"settings.updatecheck": "Verificar atualizações:",
+	"page_bar.error": "Falha na operação de página. Tente novamente.",
+	"folders.manage": "Pastas",
+	"folders.folder": "Pasta",
+	"folders.new": "Nova pasta",
+	"folders.name": "Nome da pasta",
+	"folders.create": "Criar",
+	"folders.rename": "Renomear",
+	"folders.open": "Abrir",
+	"folders.delete": "Excluir pasta",
+	"folders.delete_confirm": "Excluir “{{name}}”, todas as suas páginas e ações?",
+	"folders.back": "Voltar ao perfil",
+	"folders.error": "Falha na operação de pasta. Tente novamente.",
+	"folders.target": "Pasta para abrir",
+	"folders.choose": "Selecione uma pasta",
+	"folders.empty": "Crie uma pasta em Pastas e selecione-a aqui.",
+	"folders.missing_page": "Página indisponível"
 }

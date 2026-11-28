@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { DeviceInfo } from "$lib/DeviceInfo";
-	import type { Profile } from "$lib/Profile";
+	import type { PageSelection, Profile } from "$lib/Profile";
 
 	import { t } from "$lib/i18n";
 	import { inspectedInstance, inspectedParentAction, openContextMenu } from "$lib/propertyInspector";
@@ -14,6 +14,7 @@
 	export let value: string;
 	export let selectedProfiles: { [id: string]: Profile } = {};
 	export let selectedPages: { [id: string]: number } = {};
+	export let selectedFolders: { [id: string]: number | undefined } = {};
 
 	let registered: string[] = [];
 	$: {
@@ -24,7 +25,7 @@
 					let profile: Profile = await invoke("get_selected_profile", { device: device.id });
 					selectedProfiles[id] = profile;
 					await invoke("set_selected_profile", { device: id, id: profile.id });
-					selectedPages[id] = await invoke<number>("get_selected_page", { device: id });
+					applySelection(await invoke<PageSelection>("get_selected_location", { device: id }));
 				})();
 				registered.push(id);
 			}
@@ -41,22 +42,29 @@
 		} else {
 			await invoke("set_selected_profile", { device: payload.device, id: payload.profile });
 			selectedProfiles[payload.device] = await invoke("get_selected_profile", { device: payload.device });
-			selectedPages[payload.device] = await invoke<number>("get_selected_page", { device: payload.device });
+			applySelection(await invoke<PageSelection>("get_selected_location", { device: payload.device }));
 		}
 	});
 
-	listen("page_changed", async ({ payload }: { payload: { device: string; profile: string; page: number } }) => {
-		if (selectedPages[payload.device] !== payload.page) {
+	function applySelection(payload: PageSelection) {
+		if (selectedProfiles[payload.device]?.id !== payload.profile) return;
+		const folder = payload.folder ?? undefined;
+		if (payload.device === value && (selectedPages[payload.device] !== payload.page || selectedFolders[payload.device] !== folder)) {
 			$inspectedInstance = null;
 			$inspectedParentAction = null;
 			$openContextMenu = null;
 		}
 		selectedPages[payload.device] = payload.page;
-		selectedPages = selectedPages;
-	});
+		selectedFolders[payload.device] = folder;
+	}
+
+	listen<PageSelection>("page_changed", ({ payload }) => applySelection(payload));
 
 	(async () => (devices = await invoke("get_devices")))();
-	listen("devices", ({ payload }: { payload: { [id: string]: DeviceInfo } }) => (devices = payload));
+	listen("devices", ({ payload }: { payload: { [id: string]: DeviceInfo } }) => {
+		registered = registered.filter((id) => payload[id]);
+		devices = payload;
+	});
 
 	let buildInfo: string;
 	(async () => (buildInfo = await invoke("get_build_info")))();

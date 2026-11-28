@@ -1,6 +1,5 @@
 use super::{send_to_all_plugins, send_to_plugin};
 
-use crate::encoder_layouts::generate_encoder_image;
 use crate::plugins::{DEVICE_NAMESPACES, info_param::DeviceInfo};
 
 use base64::Engine;
@@ -48,11 +47,11 @@ struct SetImageEvent {
 	image: Option<String>,
 }
 
-pub async fn update_image(context: crate::shared::Context, image: Option<String>) -> Result<(), anyhow::Error> {
+pub async fn update_image(context: crate::shared::Context, image: Option<String>, encoder: Option<image::DynamicImage>) -> Result<(), anyhow::Error> {
 	if let Some(plugin) = DEVICE_NAMESPACES.read().await.get(&context.device[..2]) {
-		let image = match (context.controller.as_str(), image) {
-			("Encoder", Some(img)) => Some(to_encoder_jpeg_data_uri(&context, &img).await?),
-			(_, img) => img,
+		let image = match encoder {
+			Some(image) => Some(to_encoder_jpeg_data_uri(&image)?),
+			None => image,
 		};
 
 		send_to_plugin(
@@ -67,18 +66,13 @@ pub async fn update_image(context: crate::shared::Context, image: Option<String>
 		)
 		.await?;
 	} else if context.device.starts_with("sd-") {
-		crate::elgato::update_image(&context, image.as_deref()).await?;
+		crate::elgato::update_image(&context, image.as_deref(), encoder).await?;
 	}
 
 	Ok(())
 }
 
-async fn to_encoder_jpeg_data_uri(context: &crate::shared::Context, image: &str) -> Result<String, anyhow::Error> {
-	let data = image.split_once(',').unwrap().1;
-	let bytes = base64::engine::general_purpose::STANDARD.decode(data)?;
-
-	let img = generate_encoder_image(context, &bytes).await?;
-
+fn to_encoder_jpeg_data_uri(img: &image::DynamicImage) -> Result<String, anyhow::Error> {
 	let mut buf = Vec::new();
 	img.write_to(&mut Cursor::new(&mut buf), ImageFormat::Jpeg)?;
 	let encoded = base64::engine::general_purpose::STANDARD.encode(&buf);

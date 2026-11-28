@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { DeviceInfo } from "$lib/DeviceInfo";
-	import type { Profile } from "$lib/Profile";
+	import type { PageSelection, Profile } from "$lib/Profile";
 
 	import Browsers from "phosphor-svelte/lib/Browsers";
 	import Copy from "phosphor-svelte/lib/Copy";
@@ -36,6 +36,7 @@
 
 	export let profile: Profile;
 	export let selectedPage: number = 0;
+	export let selectedFolder: number | undefined = undefined;
 	let switchSeq = 0;
 	export async function setProfile(id: string) {
 		if (!device || !id) return;
@@ -46,10 +47,11 @@
 		const seq = ++switchSeq;
 		await invoke("set_selected_profile", { device: device.id, id });
 		const selected: Profile = await invoke("get_selected_profile", { device: device.id });
-		const page: number = await invoke("get_selected_page", { device: device.id });
+		const location = await invoke<PageSelection>("get_selected_location", { device: device.id });
 		if (seq != switchSeq) return;
 		profile = selected;
-		selectedPage = page;
+		selectedPage = location.page;
+		selectedFolder = location.folder ?? undefined;
 
 		let folder = id.includes("/") ? id.split("/")[0] : "";
 		if (folders[folder]) {

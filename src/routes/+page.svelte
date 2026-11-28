@@ -20,6 +20,7 @@
 	let selectedDevice: string;
 	let selectedProfiles: { [id: string]: Profile } = {};
 	let selectedPages: { [id: string]: number } = {};
+	let selectedFolders: { [id: string]: number | undefined } = {};
 
 	initPortBase();
 </script>
@@ -30,10 +31,10 @@
 	<div class="flex flex-col grow min-w-0">
 		<nav class="flex flex-row justify-between items-center p-3" class:hidden={$inspectedParentAction}>
 			<div class="flex flex-col items-start space-y-1">
-				<DeviceSelector bind:devices bind:value={selectedDevice} bind:selectedProfiles bind:selectedPages bind:this={$deviceSelector} />
+				<DeviceSelector bind:devices bind:value={selectedDevice} bind:selectedProfiles bind:selectedPages bind:selectedFolders bind:this={$deviceSelector} />
 				{#key selectedDevice}
 					{#if selectedDevice && devices[selectedDevice]}
-						<ProfileManager bind:device={devices[selectedDevice]} bind:profile={selectedProfiles[selectedDevice]} bind:selectedPage={selectedPages[selectedDevice]} bind:this={$profileManager} />
+						<ProfileManager bind:device={devices[selectedDevice]} bind:profile={selectedProfiles[selectedDevice]} bind:selectedPage={selectedPages[selectedDevice]} bind:selectedFolder={selectedFolders[selectedDevice]} bind:this={$profileManager} />
 					{/if}
 				{/key}
 			</div>
@@ -51,12 +52,12 @@
 
 			{#each Object.entries(devices) as [id, device]}
 				{#if device && selectedProfiles[id]}
-					<DeviceView bind:device bind:profile={selectedProfiles[id]} bind:selectedPage={selectedPages[id]} bind:selectedDevice />
+					<DeviceView bind:device bind:profile={selectedProfiles[id]} bind:selectedPage={selectedPages[id]} selectedFolder={selectedFolders[id]} bind:selectedDevice />
 				{/if}
 			{/each}
 
 			{#if selectedProfiles[selectedDevice]}
-				<PropertyInspectorView bind:device={devices[selectedDevice]} bind:profile={selectedProfiles[selectedDevice]} selectedPage={selectedPages[selectedDevice] ?? 0} />
+				<PropertyInspectorView bind:device={devices[selectedDevice]} bind:profile={selectedProfiles[selectedDevice]} selectedPage={selectedPages[selectedDevice] ?? 0} selectedFolder={selectedFolders[selectedDevice]} />
 			{/if}
 		{:else}
 			<NoDevicesDetected />

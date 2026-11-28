@@ -1,5 +1,5 @@
 use crate::shared::{ActionInstance, Encoder, config_dir};
-use crate::store::profiles::{acquire_locks_mut, get_slot_mut};
+use crate::store::profiles::{LocksMut, get_slot_mut};
 
 use std::path::{Path, PathBuf};
 
@@ -10,9 +10,8 @@ use log::{trace, warn};
 use serde_json::{Map, Value};
 use streamdeck_strip_render::layout::{LayoutItem, PixmapSource};
 
-pub async fn generate_encoder_image(context: &crate::shared::Context, fallback: &[u8]) -> Result<DynamicImage, anyhow::Error> {
-	let mut locks = acquire_locks_mut().await;
-	let slot = get_slot_mut(context, &mut locks).await?;
+pub async fn generate_encoder_image(context: &crate::shared::Context, fallback: &[u8], locks: &mut LocksMut<'_>) -> Result<DynamicImage, anyhow::Error> {
+	let slot = get_slot_mut(context, locks).await?;
 
 	// We need to borrow the encoder instance to render the image, so we'll take it, then give it back when we're done.
 	let img = if let Some(instance) = slot {
@@ -26,7 +25,6 @@ pub async fn generate_encoder_image(context: &crate::shared::Context, fallback: 
 	} else {
 		None
 	};
-	drop(locks);
 
 	match img {
 		Some(img) => Ok(img),
