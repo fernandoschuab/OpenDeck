@@ -1,0 +1,19 @@
+{
+	"id": "opendeck.profile-picker",
+	"items": [
+		{
+			"key": "group",
+			"type": "text",
+			"rect": [10, 12, 180, 22],
+			"color": "#a3a3a3",
+			"font": { "size": 15, "weight": 500 }
+		},
+		{
+			"key": "profile",
+			"type": "text",
+			"rect": [10, 35, 180, 38],
+			"font": { "size": 23, "weight": 600 },
+			"text-overflow": "ellipsis"
+		}
+	]
+}

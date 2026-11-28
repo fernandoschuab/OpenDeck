@@ -37,6 +37,15 @@
 	export let profile: Profile;
 	export let selectedPage: number = 0;
 	export let selectedFolder: number | undefined = undefined;
+	export function syncProfile(id: string) {
+		// Track host-originated changes without sending a second profile command.
+		++switchSeq;
+		oldValue = id;
+		value = id;
+		const group = id.includes("/") ? id.split("/")[0] : "";
+		if (!folders[group]?.includes(id)) folders[group] = [...(folders[group] ?? []), id];
+	}
+
 	let switchSeq = 0;
 	export async function setProfile(id: string) {
 		if (!device || !id) return;

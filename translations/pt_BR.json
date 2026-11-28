@@ -178,5 +178,12 @@
 	"folders.legacy_unlinked": "Este atalho está sem pasta. Substitua-o por Pasta na lista de ações.",
 	"folders.delete_page_confirm": "Excluir a página {{name}} e suas ações? Isso também exclui estas pastas e todas as suas páginas: {{folders}}.",
 	"folders.action_tooltip": "Crie uma pasta em uma tecla",
-	"folders.missing_page": "Página indisponível"
+	"folders.missing_page": "Página indisponível",
+	"switch_profile.device": "Dispositivo de destino",
+	"switch_profile.this_device": "Este dispositivo",
+	"switch_profile.profile": "Perfil",
+	"switch_profile.loading": "Carregando perfis…",
+	"switch_profile.unavailable": "{{name}} (indisponível)",
+	"switch_profile.wheel_hint": "Gire a roda para navegar pelos perfis. Pressione para ativar o perfil mostrado na faixa touch.",
+	"switch_profile.error": "Não foi possível carregar ou salvar a configuração do perfil. Tente novamente."
 }

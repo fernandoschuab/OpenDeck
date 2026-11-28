@@ -178,5 +178,12 @@
 	"folders.legacy_unlinked": "This shortcut has no folder. Replace it with Folder from the action list.",
 	"folders.delete_page_confirm": "Delete page {{name}} and its actions? This also deletes these folders and all their pages: {{folders}}.",
 	"folders.action_tooltip": "Create a folder on a key",
-	"folders.missing_page": "Page unavailable"
+	"folders.missing_page": "Page unavailable",
+	"switch_profile.device": "Target device",
+	"switch_profile.this_device": "This device",
+	"switch_profile.profile": "Profile",
+	"switch_profile.loading": "Loading profiles…",
+	"switch_profile.unavailable": "{{name}} (unavailable)",
+	"switch_profile.wheel_hint": "Turn the dial to browse profiles. Press it to switch to the profile shown on the touch strip.",
+	"switch_profile.error": "Could not load or save profile settings. Try again."
 }

@@ -35,25 +35,29 @@ pub async fn update_image(context: &crate::shared::Context, image: Option<&str>,
 		let key_count = kind.key_count();
 		let is_touch_point = context.controller == "Keypad" && context.position >= key_count;
 
-		if let Some(image) = image {
+		if context.controller == "Encoder" {
+			let img = match (encoder, image) {
+				(Some(image), _) => image,
+				(None, None) => image::DynamicImage::new_rgb8(200, 100),
+				(None, Some(_)) => anyhow::bail!("encoder image missing"),
+			};
+			let Some(format) = kind.lcd_image_format() else {
+				anyhow::bail!("Failed to get LCD image format");
+			};
+			let img = match format.rotation {
+				ImageRotation::Rot0 => img,
+				ImageRotation::Rot90 => img.rotate90(),
+				ImageRotation::Rot180 => img.rotate180(),
+				ImageRotation::Rot270 => img.rotate270(),
+			};
+			device.write_lcd(context.position as u16 * 200, 0, &ImageRect::from_image_async(img)?).await?;
+		} else if let Some(image) = image {
 			let data = image.split_once(',').unwrap().1;
 			let bytes = base64::engine::general_purpose::STANDARD.decode(data)?;
-			if context.controller == "Encoder" {
-				let mut img = encoder.ok_or_else(|| anyhow::anyhow!("encoder image missing"))?;
-				let Some(format) = device.kind().lcd_image_format() else {
-					return Err(anyhow::anyhow!("Failed to get LCD image format"));
-				};
-				img = match format.rotation {
-					ImageRotation::Rot0 => img,
-					ImageRotation::Rot90 => img.rotate90(),
-					ImageRotation::Rot180 => img.rotate180(),
-					ImageRotation::Rot270 => img.rotate270(),
-				};
-				device.write_lcd(context.position as u16 * 200, 0, &ImageRect::from_image_async(img)?).await?;
-			} else if context.controller == "Infobar" {
+			if context.controller == "Infobar" {
 				let img = image::load_from_memory(&bytes)?;
-				let Some(format) = device.kind().lcd_image_format() else {
-					return Err(anyhow::anyhow!("Failed to get LCD image format"));
+				let Some(format) = kind.lcd_image_format() else {
+					anyhow::bail!("Failed to get LCD image format");
 				};
 				let data = convert_image_with_format_async(format, img.resize_exact(248, 58, image::imageops::FilterType::Lanczos3))?;
 				device.write_lcd_fill(&data).await?;
@@ -63,18 +67,6 @@ pub async fn update_image(context: &crate::shared::Context, image: Option<&str>,
 			} else {
 				device.set_button_image(context.position, image::load_from_memory(&bytes)?).await?;
 			}
-		} else if context.controller == "Encoder" {
-			let mut img = image::DynamicImage::new_rgb8(200, 100);
-			let Some(format) = device.kind().lcd_image_format() else {
-				return Err(anyhow::anyhow!("Failed to get LCD image format"));
-			};
-			img = match format.rotation {
-				ImageRotation::Rot0 => img,
-				ImageRotation::Rot90 => img.rotate90(),
-				ImageRotation::Rot180 => img.rotate180(),
-				ImageRotation::Rot270 => img.rotate270(),
-			};
-			device.write_lcd(context.position as u16 * 200, 0, &ImageRect::from_image_async(img)?).await?;
 		} else if context.controller == "Infobar" {
 			let Some(format) = device.kind().lcd_image_format() else {
 				return Err(anyhow::anyhow!("Failed to get LCD image format"));

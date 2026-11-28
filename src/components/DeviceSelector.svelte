@@ -46,6 +46,27 @@
 		}
 	});
 
+	listen<PageSelection>("profile_selected", async ({ payload }) => {
+		const { device } = payload;
+		try {
+			const selected = await invoke<Profile>("get_selected_profile", { device });
+			const location = await invoke<PageSelection>("get_selected_location", { device });
+			if (selected.id !== location.profile || location.profile !== payload.profile) return;
+			if (device === value) {
+				$profileManager?.syncProfile(selected.id);
+				if (selectedProfiles[device]?.id !== selected.id) {
+					$inspectedInstance = null;
+					$inspectedParentAction = null;
+					$openContextMenu = null;
+				}
+			}
+			selectedProfiles[device] = selected;
+			applySelection(location);
+		} catch (error) {
+			console.error("Failed to refresh the selected profile", error);
+		}
+	});
+
 	function applySelection(payload: PageSelection) {
 		if (selectedProfiles[payload.device]?.id !== payload.profile) return;
 		const folder = payload.folder ?? undefined;

@@ -1,16 +1,14 @@
 {
   "schema-version": 1,
-  "feature-dir": "_reversa_forward/005-pasta-direta",
-  "feature-id": "005",
-  "short-name": "pasta-direta",
-  "started-at": "2026-11-28T15:13:51.765249+00:00",
+  "feature-dir": "_reversa_forward/006-switch-profile-wheel",
+  "feature-id": "006",
+  "short-name": "switch-profile-wheel",
+  "started-at": "2026-11-28T16:09:15.023012+00:00",
   "stages-completed": [
     "requirements",
     "plan",
-    "to-do",
-    "coding",
-    "sync"
+    "to-do"
   ],
   "paused-features": [],
-  "current-stage": "done"
+  "current-stage": "coding-em-progresso"
 }

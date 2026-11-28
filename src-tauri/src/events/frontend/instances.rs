@@ -78,6 +78,7 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 			},
 		};
 
+		crate::profile_picker::reset(&instance.context);
 		*slot = Some(instance.clone());
 		let slot = slot.clone();
 
@@ -180,12 +181,14 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool) 
 		}
 	}
 
+	crate::profile_picker::reset(&new.context);
 	let dst = get_slot_mut(&destination, &mut locks).await?;
 	*dst = Some(new.clone());
 
 	if !retain {
 		let src = get_slot_mut(&source, &mut locks).await?;
 		if let Some(old) = src {
+			crate::profile_picker::reset(&old.context);
 			let _ = crate::events::outbound::will_appear::will_disappear(old, source_visible).await;
 			let _ = remove_dir_all(instance_images_dir(&old.context)).await;
 		}
@@ -227,6 +230,7 @@ pub async fn remove_instance(context: ActionContext, confirmed_folders: Option<V
 	}
 
 	if instance.context == context {
+		crate::profile_picker::reset(&context);
 		let _ = crate::events::outbound::will_appear::will_disappear(instance, visible).await;
 		if let Some(children) = &instance.children {
 			for child in children {
@@ -315,8 +319,22 @@ pub async fn set_instance_settings(context: ActionContext, settings: serde_json:
 		folder_keys::link_orphan(&mut locks, context, settings)?;
 		return Ok(());
 	}
+	let picker_settings = crate::profile_picker::is_picker(instance).then(|| settings.clone());
 	instance.settings = settings;
 	save_profile_now(&context.device, &mut locks).await?;
+	if let Some(settings) = picker_settings {
+		crate::profile_picker::reset(&context);
+		let rendered_context = (&context).into();
+		if is_active_context(&rendered_context, &mut locks) {
+			let draw = async {
+				let image = crate::profile_picker::render(&context, &settings, &mut locks.device_stores)?;
+				crate::events::outbound::devices::update_image(rendered_context, None, Some(image)).await
+			};
+			if let Err(error) = draw.await {
+				log::warn!("Failed to redraw the profile picker: {error}");
+			}
+		}
+	}
 	Ok(())
 }
 

@@ -187,32 +187,56 @@ fn connected(device: &str) -> Result<DeviceInfo, anyhow::Error> {
 #[command]
 pub async fn set_selected_profile(device: String, id: String) -> Result<(), Error> {
 	let mut locks = acquire_locks_mut().await;
-	let dev = connected(&device)?;
-	let (old_profile, current) = active_page(&device, &locks.profile_stores, &mut locks.device_stores)?;
+	Ok(apply_selected_profile(&device, &id, false, &mut locks).await?)
+}
+
+pub async fn switch_existing_profile(device: &str, id: &str) -> Result<(), anyhow::Error> {
+	let mut locks = acquire_locks_mut().await;
+	switch_existing_profile_locked(device, id, &mut locks).await
+}
+
+pub async fn switch_existing_profile_locked(device: &str, id: &str, locks: &mut LocksMut<'_>) -> Result<(), anyhow::Error> {
+	if !DEVICES.contains_key(device) || !get_device_profiles(device)?.iter().any(|candidate| candidate == id) {
+		return Ok(());
+	}
+	apply_selected_profile(device, id, true, locks).await
+}
+
+async fn apply_selected_profile(device: &str, id: &str, notify_selection: bool, locks: &mut LocksMut<'_>) -> Result<(), anyhow::Error> {
+	let dev = connected(device)?;
+	let (old_profile, current) = active_page(device, &locks.profile_stores, &mut locks.device_stores)?;
 	let same_profile = old_profile.id == id;
 	let old_page = old_profile.page_at(current).cloned();
-	if let Err(error) = save_profile_now(&device, &mut locks).await {
+	if let Err(error) = save_profile_now(device, locks).await {
 		log::error!("Failed to save profile for device {device}: {error}");
 	}
-	let store = locks.profile_stores.get_profile_store_mut(&dev, &id).await?;
+	let store = locks.profile_stores.get_profile_store_mut(&dev, id).await?;
 	store.save()?;
 	let profile = &store.value;
 	let address = if same_profile {
 		current
 	} else {
-		let index = locks.device_stores.get_selected_page(&device, &id, profile.pages.len())?;
+		let index = locks.device_stores.get_selected_page(device, id, profile.pages.len())?;
 		profile.address_at(None, index).unwrap_or_default()
 	};
 	let index = profile.page_index(address).unwrap_or_default() as u8;
 	let page = profile.page_at(address).cloned();
-	locks.device_stores.set_selected_profile(&device, id.clone())?;
+	locks.device_stores.set_selected_profile(device, id.to_owned())?;
 	if !same_profile {
-		locks.device_stores.clear_folder_view(&device);
-		show_transition(&device, old_page.as_ref(), page.as_ref()).await;
+		locks.device_stores.clear_folder_view(device);
+		show_transition(device, old_page.as_ref(), page.as_ref()).await;
 	} else if let Some(page) = page {
 		emit_page_visibility(&page, true).await;
 	}
-	emit_page_changed(device, id, index, address.folder);
+	let event = PageChangedEvent {
+		device: device.to_owned(),
+		profile: id.to_owned(),
+		page: index,
+		folder: address.folder,
+	};
+	if let Some(window) = crate::APP_HANDLE.get().and_then(|app| app.get_webview_window("main")) {
+		let _ = window.emit(if notify_selection { "profile_selected" } else { "page_changed" }, event);
+	}
 	Ok(())
 }
 
@@ -333,6 +357,7 @@ async fn edit_pages(device: &str, expected_profile: &str, expected_folder: Optio
 		}
 	};
 	if reindex {
+		crate::profile_picker::clear(device);
 		if let Some(ref page) = removed {
 			delete_page_images(device, &id, page);
 		}

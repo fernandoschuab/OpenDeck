@@ -8,6 +8,7 @@ mod encoder_layouts;
 mod events;
 mod plugins;
 mod power_events;
+mod profile_picker;
 mod shared;
 mod store;
 mod zip_extract;

@@ -12,6 +12,11 @@ use streamdeck_strip_render::layout::{LayoutItem, PixmapSource};
 
 pub async fn generate_encoder_image(context: &crate::shared::Context, fallback: &[u8], locks: &mut LocksMut<'_>) -> Result<DynamicImage, anyhow::Error> {
 	let slot = get_slot_mut(context, locks).await?;
+	if let Some(instance) = slot.as_ref().filter(|instance| crate::profile_picker::is_picker(instance)) {
+		let context = instance.context.clone();
+		let settings = instance.settings.clone();
+		return crate::profile_picker::render(&context, &settings, &mut locks.device_stores);
+	}
 
 	// We need to borrow the encoder instance to render the image, so we'll take it, then give it back when we're done.
 	let img = if let Some(instance) = slot {

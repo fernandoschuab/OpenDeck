@@ -76,6 +76,8 @@ To select another device, or to switch profiles, use the dropdowns in the top ri
 
 Drag **Folder** from the action list onto an empty key to create a folder. Select the key to rename the folder, then open it from the inspector or press the key on the device. Use the page bar to add up to ten pages. On the device, add **Next Page**, **Previous Page** or **Go to Page** actions to navigate. The first key in the folder returns to the page where you entered. Moving a folder key keeps its contents, copying it makes an independent copy, and deleting its last shortcut deletes the folder.
 
+With **Switch Profile**, choose a device and profile in the key's inspector. On a Stream Deck Plus dial, choose the device in the inspector, turn the dial to browse profiles on the touch strip, and press the dial to activate the displayed profile.
+
 To change other options, open Settings. From here, you can also view information about your version of OpenDeck or open the configuration and log directories. To add or remove plugins, visit the Plugins tab.
 
 ### Troubleshooting

@@ -30,6 +30,9 @@ pub async fn send_to_plugin(context: ActionContext, message: serde_json::Value) 
 
 pub async fn send_to_property_inspector(context: ActionContext, message: serde_json::Value) -> Result<(), anyhow::Error> {
 	if let Some(instance) = crate::store::profiles::get_instance(&context, &acquire_locks().await).await? {
+		if crate::profile_picker::is_switch_profile(instance) {
+			return Ok(());
+		}
 		super::send_to_property_inspector(
 			&context,
 			&SendToEvent {
@@ -55,7 +58,7 @@ struct PropertyInspectorDidAppearEvent {
 
 pub async fn property_inspector_did_appear(context: ActionContext, event: &'static str) -> Result<(), anyhow::Error> {
 	if let Some(instance) = crate::store::profiles::get_instance(&context, &acquire_locks().await).await? {
-		if instance.action.property_inspector.is_empty() {
+		if instance.action.property_inspector.is_empty() || crate::profile_picker::is_switch_profile(instance) {
 			return Ok(());
 		}
 		super::send_to_plugin(

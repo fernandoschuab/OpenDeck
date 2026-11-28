@@ -4,6 +4,7 @@
 	import { FOLDER_ACTION, pagesIn, type Profile } from "$lib/Profile";
 
 	import FolderInspector from "./FolderInspector.svelte";
+	import SwitchProfileInspector from "./SwitchProfileInspector.svelte";
 	import { parseActionContext } from "$lib/Context";
 	import { t } from "$lib/i18n";
 	import { getWebserverUrl, getWebSocketPort } from "$lib/ports";
@@ -182,6 +183,15 @@
 		typeof $inspectedInstance === "string"
 			? instances.find((instance) => instance.context === $inspectedInstance && instance.action.uuid === FOLDER_ACTION)
 			: undefined;
+	const isSwitchProfile = (instance: ActionInstance) =>
+		instance.action.plugin === "com.amansprojects.starterpack.sdPlugin" && instance.action.uuid === "com.amansprojects.starterpack.switchprofile";
+	$: inspectedSwitchProfile = instances.find((instance) => instance.context === $inspectedInstance && isSwitchProfile(instance));
+
+	function applySwitchProfileSettings(instance: ActionInstance, settings: Record<string, unknown>) {
+		instance.settings = settings;
+		profile = profile;
+	}
+
 	$: gotoTarget = selectedFolder === undefined ? (inspectedGotoPage?.settings?.page ?? 0) : (inspectedGotoPage?.settings?.pageId ?? pages[0]?.id);
 	let settingsError = "";
 	$: if ($inspectedInstance) settingsError = "";
@@ -250,11 +260,17 @@
 			<FolderInspector {device} bind:profile instance={inspectedOpenFolder} />
 		{/key}
 	{/if}
+	{#if inspectedSwitchProfile}
+		{@const picker = inspectedSwitchProfile}
+		{#key picker.context}
+			<SwitchProfileInspector instance={picker} onSettings={(settings) => applySwitchProfileSettings(picker, settings)} />
+		{/key}
+	{/if}
 	{#if settingsError}
 		<p role="alert" class="px-4 text-sm text-red-300">{settingsError}</p>
 	{/if}
 	{#each instances as instance (instance.context)}
-		{#if instance.action.property_inspector}
+		{#if instance.action.property_inspector && !isSwitchProfile(instance)}
 			<iframe
 				title={$t("property_inspector.title")}
 				class="w-full h-full hidden"

@@ -48,7 +48,10 @@ pub struct SwitchProfileEvent {
 	profile: String,
 }
 
-pub async fn switch_profile(event: SwitchProfileEvent) -> Result<(), anyhow::Error> {
+pub async fn switch_profile(event: SwitchProfileEvent, plugin: &str) -> Result<(), anyhow::Error> {
+	if plugin == crate::profile_picker::STARTERPACK {
+		return crate::events::frontend::profiles::switch_existing_profile(&event.device, &event.profile).await;
+	}
 	let app_handle = crate::APP_HANDLE.get().unwrap();
 	app_handle.get_webview_window("main").unwrap().emit("switch_profile", event)?;
 	Ok(())
