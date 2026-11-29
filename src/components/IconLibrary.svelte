@@ -13,6 +13,7 @@
 	type Icon = { id: string; name: string; svg: string };
 	type Collection = { id: string; name: string; icons: Icon[] };
 	type Library = { collections: Collection[] };
+	type SearchResult = { icon: Icon; collection: Collection; key: string; compact: string };
 	type Rejection = { name: string; reason: string };
 	type ImportResult = { collectionId: string | null; imported: number; rejected: { index: number; reason: string }[] };
 	type EditForm = "create" | "rename_collection" | "rename_icon";
@@ -34,22 +35,88 @@
 	let name = "";
 	let nameInput: HTMLInputElement;
 	let searchInput: HTMLInputElement;
+	let resultsPane: HTMLDivElement;
 	let menu: "collection" | "icon" | null = null;
 	let directoryInput: HTMLInputElement;
 	let dragDepth = 0;
 	let importing = false;
-	let limit = 120;
+	const pageSize = 120;
+	let limit = pageSize;
 	let imports: { total: number; processed: number; imported: number; rejected: Rejection[] } | null = null;
 	let newCollection: HTMLButtonElement;
 	let fileInput: HTMLInputElement;
 
 	const previews = new Map<string, { svg: string; source: string }>();
 	$: collection = collections.find((item) => item.id === collectionId);
-	$: selected = collection?.icons.find((icon) => icon.id === iconId);
-	$: term = query.trim().toLocaleLowerCase();
-	$: matches = collection?.icons.filter((icon) => icon.name.toLocaleLowerCase().includes(term)) ?? [];
+	$: searchIndex = collections.flatMap((owner) =>
+		owner.icons.map((icon): SearchResult => {
+			const key = searchKey(icon.name);
+			return { icon, collection: owner, key, compact: key.replaceAll(" ", "") };
+		}),
+	);
+	$: terms = searchKey(query).split(" ").filter(Boolean);
+	$: searching = terms.length > 0;
+	$: matches = searching
+		? searchIndex.filter((entry) => terms.every((term) => matchesTerm(entry, term)))
+		: searchIndex.filter((entry) => entry.collection.id === collectionId);
 	$: visibleIcons = matches.slice(0, limit);
+	$: selection = matches.find((entry) => entry.icon.id === iconId);
+	$: selected = selection?.icon;
 	$: onPreview(selected ? sourceFor(selected) : null, selected?.name);
+
+	function searchKey(value: string) {
+		return value
+			.normalize("NFKD")
+			.replace(/\p{M}/gu, "")
+			.toLowerCase()
+			.replace(/[^\p{L}\p{N}]+/gu, " ")
+			.trim();
+	}
+
+	function matchesTerm(entry: SearchResult, term: string) {
+		return entry.key.includes(term) || (term.length > 1 && entry.compact.includes(term));
+	}
+
+	function search(value: string) {
+		query = value;
+		limit = pageSize;
+		menu = null;
+		form = null;
+		confirmRemove = null;
+		if (resultsPane) resultsPane.scrollTop = 0;
+	}
+
+	function clearSearch() {
+		search("");
+		searchInput?.focus();
+	}
+
+	function searchKeys(event: KeyboardEvent) {
+		if (event.isComposing) return;
+		if (event.key === "Escape" && query) {
+			event.stopPropagation();
+			event.preventDefault();
+			clearSearch();
+		} else if ((event.key === "Enter" || event.key === "ArrowDown") && visibleIcons.length && !busy) {
+			event.preventDefault();
+			resultsPane?.querySelector<HTMLButtonElement>("button.icon-card")?.focus();
+		}
+	}
+
+	function showNextPage() {
+		limit += pageSize;
+	}
+
+	function loadMoreOnScroll(button: HTMLButtonElement) {
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting) && !busy) showNextPage();
+			},
+			{ root: button.closest(".results"), rootMargin: "0px 0px 160px 0px" },
+		);
+		observer.observe(button);
+		return { destroy: () => observer.disconnect() };
+	}
 
 	function sourceFor(icon: Icon) {
 		const cached = previews.get(icon.id);
@@ -113,11 +180,7 @@
 	function chooseCollection(id: string) {
 		collectionId = id;
 		iconId = "";
-		query = "";
-		limit = 120;
-		menu = null;
-		form = null;
-		confirmRemove = null;
+		search("");
 	}
 
 	async function showForm(next: EditForm) {
@@ -133,7 +196,8 @@
 	async function submitName() {
 		if (!form || !name.trim()) return;
 		const kind = form === "create" ? "create_collection" : form;
-		if (await edit(kind, { collectionId, iconId, name })) {
+		const ownerId = kind === "rename_icon" ? selection?.collection.id : collectionId;
+		if (await edit(kind, { collectionId: ownerId, iconId, name })) {
 			form = null;
 			await tick();
 			(searchInput ?? newCollection)?.focus();
@@ -143,7 +207,8 @@
 	async function remove() {
 		const kind = confirmRemove;
 		if (!kind) return;
-		if (await edit(kind === "collection" ? "remove_collection" : "remove_icon", { collectionId, iconId })) {
+		const ownerId = kind === "icon" ? selection?.collection.id : collectionId;
+		if (await edit(kind === "collection" ? "remove_collection" : "remove_icon", { collectionId: ownerId, iconId })) {
 			iconId = "";
 			confirmRemove = null;
 			await tick();
@@ -431,22 +496,51 @@
 					<button class="control danger" type="button" disabled={busy} on:click={remove}>{$t("icon_library.remove")}</button>
 				</div>
 			{/if}
-			{#if collection?.icons.length}
-				<label class="search-row">
-					<MagnifyingGlass size={17} />
+			{#if searchIndex.length}
+				<div class="search-row" role="search" aria-label={$t("icon_library.search")}>
+					<span class="search-icon" aria-hidden="true"><MagnifyingGlass size={18} /></span>
 					<input
 						bind:this={searchInput}
-						bind:value={query}
-						type="search"
-						on:input={() => (limit = 120)}
+						value={query}
+						type="text"
+						inputmode="search"
+						autocomplete="off"
+						spellcheck="false"
+						on:input={(event) => search(event.currentTarget.value)}
+						on:keydown={searchKeys}
 						aria-label={$t("icon_library.search")}
 						placeholder={$t("icon_library.search")}
 					/>
-				</label>
-				<div class="results">
+					{#if query}
+						<button
+							class="search-clear"
+							type="button"
+							on:click={clearSearch}
+							aria-label={$t("icon_library.clear_search")}
+							title={$t("icon_library.clear_search")}
+						>
+							<X size={15} />
+						</button>
+					{/if}
+				</div>
+			{/if}
+			{#if searching || collection?.icons.length}
+				<p class="search-count" role="status">
+					{$t(
+						searching
+							? matches.length === 1
+								? "icon_library.one_result"
+								: "icon_library.results"
+							: matches.length === 1
+								? "icon_library.one_icon"
+								: "icon_library.total_icons",
+						{ count: matches.length },
+					)}
+				</p>
+				<div class="results" bind:this={resultsPane}>
 					{#if visibleIcons.length}
 						<div class="icon-grid">
-							{#each visibleIcons as icon (icon.id)}
+							{#each visibleIcons as { icon, collection: owner } (icon.id)}
 								<button
 									type="button"
 									class="icon-card"
@@ -462,16 +556,30 @@
 									}}
 									on:dblclick={apply}
 								>
-									<span class="icon-surface"><img src={sourceFor(icon)} alt="" loading="lazy" decoding="async" draggable="false" /></span>
-									<span class="truncate">{icon.name}</span>
+									<span class="icon-surface">
+										{#if iconColour}
+											<span class="icon-mask" style:background-color={iconColour} style:--icon-mask={'url("' + sourceFor(icon) + '")'} aria-hidden="true"
+											></span>
+										{:else}
+											<img src={sourceFor(icon)} alt="" loading="lazy" decoding="async" draggable="false" />
+										{/if}
+									</span>
+									<span class="icon-caption">
+										<span class="truncate">{icon.name}</span>
+										{#if searching && collections.length > 1}<span class="icon-origin truncate" title={owner.name}>{owner.name}</span>{/if}
+									</span>
 								</button>
 							{/each}
 						</div>
 						{#if matches.length > limit}
-							<button class="control show-more" type="button" on:click={() => (limit += 120)}>{$t("icon_library.more")}</button>
+							<button class="control show-more" type="button" use:loadMoreOnScroll on:click={showNextPage}>{$t("icon_library.more")}</button>
 						{/if}
 					{:else}
-						<p class="empty-search">{$t("icon_library.no_results")}</p>
+						<div class="empty-search">
+							<MagnifyingGlass size={22} />
+							<p>{$t("icon_library.no_results")}</p>
+							<button class="empty-link" type="button" on:click={clearSearch}>{$t("icon_library.clear_search")}</button>
+						</div>
 					{/if}
 				</div>
 			{:else}
@@ -740,27 +848,69 @@
 		color: #fca5a5;
 	}
 
-	.search-row,
 	.library-input {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
 		min-width: 0;
 		border: 1px solid #646464;
 		border-radius: 0.4rem;
 		background: #252525;
 		padding: 0.45rem 0.6rem;
 	}
+	.search-row {
+		display: flex;
+		align-items: center;
+		gap: 0.65rem;
+		min-width: 0;
+		min-height: 2.5rem;
+		padding: 0.25rem 0.45rem 0.25rem 0.7rem;
+		border: 1px solid #656565;
+		border-radius: 0.6rem;
+		background: #242424;
+	}
+	.search-row:focus-within {
+		border-color: #a8caff;
+		box-shadow: 0 0 0 2px #a8caff26;
+	}
+	.search-icon {
+		display: grid;
+		place-items: center;
+		flex: none;
+		color: #bdbdbd;
+	}
 	.search-row input {
 		width: 100%;
 		min-width: 0;
+		border: 0;
+		background: transparent;
+		padding: 0;
+		box-shadow: none;
+		outline: none;
+		color: #f5f5f5;
 	}
-	.search-row:focus-within {
-		border-color: #93c5fd;
+	.library .search-row input:focus-visible {
+		outline: none;
 	}
 	.search-row input::placeholder {
 		color: #bdbdbd;
 	}
+	.search-clear {
+		display: grid;
+		place-items: center;
+		flex: none;
+		width: 1.75rem;
+		height: 1.75rem;
+		border-radius: 0.35rem;
+		color: #d5d5d5;
+	}
+	.search-clear:hover {
+		background: #484848;
+		color: #fff;
+	}
+	.search-count {
+		color: #c6c6c6;
+		font-size: 0.75rem;
+		font-variant-numeric: tabular-nums;
+	}
+
 	.inline-form {
 		display: flex;
 		align-items: end;
@@ -792,8 +942,15 @@
 	.icon-card.active {
 		border-color: #638fd8;
 	}
-	.icon-card > span:last-child {
+	.icon-caption {
+		display: grid;
 		width: 100%;
+		min-width: 0;
+		gap: 0.1rem;
+	}
+	.icon-origin {
+		color: #c1c4cb;
+		font-size: 0.625rem;
 	}
 	.icon-surface {
 		display: grid;
@@ -803,16 +960,25 @@
 		border-radius: 0.4rem;
 		background: repeating-conic-gradient(#909090 0% 25%, #737373 0% 50%) 0 0 / 0.5rem 0.5rem;
 	}
-	.icon-surface img {
+	.icon-surface img,
+	.icon-mask {
 		width: 1.8rem;
 		height: 1.8rem;
 		object-fit: contain;
+	}
+	.icon-mask {
+		-webkit-mask: var(--icon-mask) center / contain no-repeat;
+		mask: var(--icon-mask) center / contain no-repeat;
+		mask-mode: alpha;
 	}
 	.show-more {
 		margin: 0.625rem auto 0;
 		display: flex;
 	}
 	.empty-search {
+		display: grid;
+		place-items: center;
+		gap: 0.55rem;
 		text-align: center;
 		padding: 2rem 0.5rem;
 		color: #c6c6c6;
