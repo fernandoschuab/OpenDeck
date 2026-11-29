@@ -1,4 +1,5 @@
 mod folder_keys;
+pub mod icon_library;
 pub mod instances;
 pub mod plugins;
 pub mod profiles;

@@ -3556,6 +3556,7 @@ dependencies = [
  "path-slash",
  "psp",
  "reqwest 0.13.1",
+ "roxmltree 0.21.1",
  "semver",
  "serde",
  "serde-inline-default",

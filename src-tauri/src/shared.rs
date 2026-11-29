@@ -8,7 +8,7 @@ use serde_inline_default::serde_inline_default;
 
 use anyhow::{Result, bail};
 use dashmap::DashMap;
-use streamdeck_strip_render::{get_incremental_renderer, strip_renderer::StripRenderer};
+use streamdeck_strip_render::strip_renderer::StripRenderer;
 use tauri::Manager;
 use tokio::sync::RwLock;
 
@@ -130,6 +130,8 @@ pub struct ActionState {
 	// Note: this is not a real manifest property; it is only used internally.
 	#[serde(alias = "ImageOverride")]
 	pub image_override: Option<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub icon_colour: Option<String>,
 	// Note: this is not a real manifest property; it is only used internally.
 	#[serde(alias = "ImageScale")]
 	pub image_scale: u8,
@@ -170,6 +172,7 @@ impl Default for ActionState {
 		Self {
 			image: "actionDefaultImage".to_owned(),
 			image_override: None,
+			icon_colour: None,
 			image_scale: 100,
 			background_colour: "#000000".to_owned(),
 			name: String::new(),
@@ -301,7 +304,7 @@ pub fn initialise_encoder_layout(action: &mut Action, layout: Option<String>) ->
 	};
 
 	match load_encoder_layout(&layout) {
-		Ok(parsed) => encoder.layout_parsed = Some(get_incremental_renderer(parsed, None)?),
+		Ok(parsed) => encoder.layout_parsed = Some(crate::encoder_layouts::new_renderer(parsed)?),
 		Err(error) => {
 			encoder.layout_parsed = None;
 			bail!("Failed to load encoder layout {}: {}", load_layout, error)
@@ -693,6 +696,23 @@ pub static CATEGORIES: LazyLock<RwLock<HashMap<String, Category>>> = LazyLock::n
 mod tests {
 	use super::*;
 	use std::str::FromStr;
+
+	#[test]
+	fn legacy_action_state_keeps_original_image_and_colour_is_optional() {
+		let mut state: ActionState = serde_json::from_value(serde_json::json!({
+			"Image": "original.svg",
+			"BackgroundColour": "#AABBCC"
+		}))
+		.unwrap();
+		assert_eq!(state.icon_colour, None);
+		assert!(serde_json::to_value(&state).unwrap().get("icon_colour").is_none());
+
+		state.icon_colour = Some("#123ABC".to_owned());
+		let restored: ActionState = serde_json::from_value(serde_json::to_value(state).unwrap()).unwrap();
+		assert_eq!(restored.icon_colour.as_deref(), Some("#123ABC"));
+		assert_eq!(restored.image, "original.svg");
+		assert_eq!(restored.background_colour, "#AABBCC");
+	}
 
 	#[test]
 	fn action_context_display_and_parse_6_segments() {

@@ -309,6 +309,80 @@ pub async fn set_state(context: ActionContext, index: u16, state: ActionState) -
 	Ok(())
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ColourTarget {
+	Icon,
+	Background,
+}
+
+fn colour_value(colour: Option<String>) -> Result<Option<String>, anyhow::Error> {
+	colour
+		.map(|colour| {
+			let hex = colour
+				.strip_prefix('#')
+				.filter(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+				.ok_or_else(|| anyhow::anyhow!("invalid RGB colour"))?;
+			Ok(format!("#{}", hex.to_ascii_uppercase()))
+		})
+		.transpose()
+}
+
+#[command]
+pub async fn set_action_colour(context: ActionContext, index: u16, target: ColourTarget, colour: Option<String>) -> Result<ActionState, Error> {
+	let colour = colour_value(colour)?;
+	let mut locks = acquire_locks_mut().await;
+	if !is_active_context(&(&context).into(), &mut locks) {
+		return Err(Error::new("the action page changed".to_owned()));
+	}
+	let instance = get_instance_mut(&context, &mut locks).await?.ok_or_else(|| Error::new("action not found".to_owned()))?;
+	let state = instance.states.get_mut(index as usize).ok_or_else(|| Error::new("action state not found".to_owned()))?;
+	let original = state.clone();
+	let changed = match target {
+		ColourTarget::Icon => state.icon_colour != colour,
+		ColourTarget::Background => state.background_colour != colour.as_deref().unwrap_or("transparent"),
+	};
+	if !changed {
+		return Ok(original);
+	}
+	match target {
+		ColourTarget::Icon => state.icon_colour = colour,
+		ColourTarget::Background => state.background_colour = colour.unwrap_or_else(|| "transparent".to_owned()),
+	}
+	let result = state.clone();
+	if let Err(error) = save_profile_now(&context.device, &mut locks).await {
+		if let Ok(Some(instance)) = get_instance_mut(&context, &mut locks).await {
+			instance.states[index as usize] = original;
+		}
+		return Err(error.into());
+	}
+	Ok(result)
+}
+
+#[command]
+pub async fn set_library_icon(context: ActionContext, index: u16, image: String) -> Result<(), Error> {
+	if !image.starts_with("data:image/png;base64,") || image.len() > 600_000 {
+		return Err(Error::new("invalid PNG icon".to_owned()));
+	}
+	let mut locks = acquire_locks_mut().await;
+	if !is_active_context(&(&context).into(), &mut locks) {
+		return Err(Error::new("the action page changed".to_owned()));
+	}
+	let instance = get_instance_mut(&context, &mut locks).await?.ok_or_else(|| Error::new("action not found".to_owned()))?;
+	let state = instance.states.get_mut(index as usize).ok_or_else(|| Error::new("action state not found".to_owned()))?;
+	if state.image_override.as_ref() == Some(&image) {
+		return Ok(());
+	}
+	let original = state.image_override.replace(image);
+	if let Err(error) = save_profile_now(&context.device, &mut locks).await {
+		if let Ok(Some(instance)) = get_instance_mut(&context, &mut locks).await {
+			instance.states[index as usize].image_override = original;
+		}
+		return Err(error.into());
+	}
+	Ok(())
+}
+
 #[command]
 pub async fn set_instance_settings(context: ActionContext, settings: serde_json::Value) -> Result<(), Error> {
 	let mut locks = acquire_locks_mut().await;
@@ -319,15 +393,18 @@ pub async fn set_instance_settings(context: ActionContext, settings: serde_json:
 		folder_keys::link_orphan(&mut locks, context, settings)?;
 		return Ok(());
 	}
-	let picker_settings = crate::profile_picker::is_picker(instance).then(|| settings.clone());
+	let picker_settings = crate::profile_picker::is_picker(instance).then(|| {
+		let background = instance.states.get(instance.current_state as usize).map(|state| state.background_colour.clone()).unwrap_or_default();
+		(settings.clone(), background)
+	});
 	instance.settings = settings;
 	save_profile_now(&context.device, &mut locks).await?;
-	if let Some(settings) = picker_settings {
+	if let Some((settings, background)) = picker_settings {
 		crate::profile_picker::reset(&context);
 		let rendered_context = (&context).into();
 		if is_active_context(&rendered_context, &mut locks) {
 			let draw = async {
-				let image = crate::profile_picker::render(&context, &settings, &mut locks.device_stores)?;
+				let image = crate::profile_picker::render(&context, &settings, &background, &mut locks.device_stores)?;
 				crate::events::outbound::devices::update_image(rendered_context, None, Some(image)).await
 			};
 			if let Err(error) = draw.await {
@@ -367,7 +444,7 @@ pub async fn set_child_delay(parent_context: ActionContext, index: usize, delay_
 }
 
 #[command]
-pub async fn update_image(context: Context, image: Option<String>) {
+pub async fn update_image(context: Context, image: Option<String>, encoder_icon: Option<crate::encoder_layouts::EncoderIcon>) {
 	let mut locks = crate::store::profiles::acquire_locks_mut().await;
 	let Ok((profile, address)) = active_page(&context.device, &locks.profile_stores, &mut locks.device_stores) else {
 		return;
@@ -380,7 +457,7 @@ pub async fn update_image(context: Context, image: Option<String>) {
 		if let Some((_, data)) = image.as_deref().and_then(|image| image.split_once(',')) {
 			match async {
 				let bytes = base64::engine::general_purpose::STANDARD.decode(data)?;
-				crate::encoder_layouts::generate_encoder_image(&context, &bytes, &mut locks).await
+				crate::encoder_layouts::generate_encoder_image(&context, &bytes, encoder_icon.as_ref(), &mut locks).await
 			}
 			.await
 			{

@@ -39,6 +39,68 @@ export class CanvasLock {
 	}
 }
 
+type CanvasArtwork = {
+	source: string | undefined;
+	fallback: string | undefined;
+	process: boolean;
+	image: Promise<HTMLImageElement>;
+	mask?: HTMLCanvasElement;
+	tinted?: HTMLCanvasElement;
+	colour?: string;
+	png?: string;
+};
+
+const artworkCache = new WeakMap<HTMLCanvasElement, CanvasArtwork>();
+const renderRequests = new WeakMap<HTMLCanvasElement, object>();
+
+function loadImage(source: string): Promise<HTMLImageElement> {
+	return new Promise((resolve, reject) => {
+		const image = new Image();
+		image.crossOrigin = "anonymous";
+		image.onload = () => resolve(image);
+		image.onerror = reject;
+		image.src = source;
+	});
+}
+
+function artworkFor(canvas: HTMLCanvasElement, source: string | undefined, fallback: string | undefined, process: boolean): CanvasArtwork {
+	const previous = artworkCache.get(canvas);
+	if (previous && previous.source === source && previous.fallback === fallback && previous.process === process) return previous;
+	const entry: CanvasArtwork = { source, fallback, process, image: loadImage(process ? getImage(source, fallback) : (source ?? "")) };
+	artworkCache.set(canvas, entry);
+	return entry;
+}
+
+function tintArtwork(artwork: CanvasArtwork, image: HTMLImageElement, colour: string): HTMLCanvasElement | HTMLImageElement {
+	if (!artwork.mask) {
+		const mask = document.createElement("canvas");
+		const scale = 288 / Math.max(1, image.naturalWidth, image.naturalHeight);
+		mask.width = Math.max(1, Math.round(image.naturalWidth * scale));
+		mask.height = Math.max(1, Math.round(image.naturalHeight * scale));
+		const context = mask.getContext("2d");
+		if (!context) return image;
+		context.drawImage(image, 0, 0, mask.width, mask.height);
+		artwork.mask = mask;
+		artwork.tinted = document.createElement("canvas");
+		artwork.tinted.width = mask.width;
+		artwork.tinted.height = mask.height;
+	}
+	const tinted = artwork.tinted!;
+	if (artwork.colour !== colour) {
+		const context = tinted.getContext("2d");
+		if (!context) return image;
+		context.clearRect(0, 0, tinted.width, tinted.height);
+		context.drawImage(artwork.mask, 0, 0);
+		context.globalCompositeOperation = "source-in";
+		context.fillStyle = colour;
+		context.fillRect(0, 0, tinted.width, tinted.height);
+		context.globalCompositeOperation = "source-over";
+		artwork.colour = colour;
+		artwork.png = undefined;
+	}
+	return tinted;
+}
+
 export async function renderImage(
 	canvas: HTMLCanvasElement | null,
 	slotContext: Context | null,
@@ -65,6 +127,24 @@ export async function renderImage(
 	const context = canvas.getContext("2d");
 	if (!context) return;
 
+	const request = {};
+	renderRequests.set(canvas, request);
+	const artwork = artworkFor(canvas, state.image_override ?? state.image, fallback, processImage);
+	let image: HTMLImageElement | undefined;
+	try {
+		image = await artwork.image;
+	} catch {
+		if (artworkCache.get(canvas) === artwork) artworkCache.delete(canvas);
+		showAlert = true;
+	}
+	if (renderRequests.get(canvas) !== request) return;
+
+	context.clearRect(0, 0, canvas.width, canvas.height);
+	if (state.background_colour !== "transparent") {
+		context.fillStyle = state.background_colour;
+		context.fillRect(0, 0, canvas.width, canvas.height);
+	}
+
 	context.save();
 	if (rotation) {
 		context.translate(canvas.width / 2, canvas.height / 2);
@@ -72,38 +152,20 @@ export async function renderImage(
 		context.translate(-canvas.width / 2, -canvas.height / 2);
 	}
 
-	try {
-		// Load image
-		const image = document.createElement("img");
-		image.crossOrigin = "anonymous";
-		const imageSource = state.image_override ?? state.image;
-		image.src = processImage ? getImage(imageSource, fallback) : imageSource;
-		if (image.src == undefined) return;
-		await new Promise((resolve, reject) => {
-			image.onload = resolve;
-			image.onerror = reject;
-		});
-
-		context.clearRect(0, 0, canvas.width, canvas.height);
-
-		// Draw background color
-		if (!state.background_colour.startsWith("#000000")) {
-			context.fillStyle = state.background_colour;
-			context.fillRect(0, 0, canvas.width, canvas.height);
-		}
-
-		// Draw image
+	let encoderIcon: { colour: string; image: string } | undefined;
+	if (image) {
+		const colour = state.icon_colour;
+		const icon = colour ? tintArtwork(artwork, image, colour) : image;
 		context.imageSmoothingQuality = "high";
 		const imageScale = Math.max(10, state.image_scale || 100) / 100;
-		const xScaled = canvas.width * imageScale;
-		const yScaled = canvas.height * imageScale;
-		const xOffset = (canvas.width - xScaled) / 2;
-		const yOffset = (canvas.height - yScaled) / 2;
-		context.drawImage(image, xOffset, yOffset, xScaled, yScaled);
-	} catch (error: any) {
-		if (!(error instanceof Event)) console.error(error);
-		context.clearRect(0, 0, canvas.width, canvas.height);
-		showAlert = true;
+		const width = canvas.width * imageScale;
+		const height = canvas.height * imageScale;
+		context.drawImage(icon, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+
+		if (colour && active && slotContext?.controller === "Encoder" && icon instanceof HTMLCanvasElement) {
+			artwork.png ??= icon.toDataURL("image/png");
+			encoderIcon = { colour, image: artwork.png };
+		}
 	}
 
 	// Draw text
@@ -181,7 +243,7 @@ export async function renderImage(
 	if (active && slotContext) {
 		const image = canvas.toDataURL("image/jpeg");
 		setTimeout(() => {
-			if (canvas.isConnected) void invoke("update_image", { context: slotContext, image });
+			if (canvas.isConnected && renderRequests.get(canvas) === request) void invoke("update_image", { context: slotContext, image, encoderIcon });
 		}, 10);
 	}
 }
@@ -193,10 +255,8 @@ export async function resizeImage(source: string): Promise<string | undefined> {
 	const context = canvas.getContext("2d");
 	if (!context) return;
 
-	const image = document.createElement("img");
-	image.crossOrigin = "anonymous";
-	image.src = source;
-	await new Promise((resolve) => (image.onload = resolve));
+	const image = await loadImage(source).catch(() => undefined);
+	if (!image) return;
 
 	let xOffset = 0,
 		yOffset = 0;

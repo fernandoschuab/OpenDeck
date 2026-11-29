@@ -1,81 +1,234 @@
 <script lang="ts">
 	import type { ActionInstance } from "$lib/ActionInstance";
+	import type { ActionState } from "$lib/ActionState";
+	import ActionColorPicker from "./ActionColorPicker.svelte";
+	import IconLibrary from "./IconLibrary.svelte";
 
 	import { t } from "$lib/i18n";
 	import { renderImage, resizeImage } from "$lib/rendererHelper";
 
 	import { invoke } from "@tauri-apps/api/core";
-	import { onMount } from "svelte";
+	import { onDestroy, onMount, tick } from "svelte";
 
 	export let instance: ActionInstance;
 	export let showEditor: boolean;
 
-	let state: number = 0;
-	let bold: boolean;
-	let italic: boolean;
+	const targets = ["icon", "background"] as const;
+	type ColourTarget = (typeof targets)[number];
+
+	let state = 0;
+	let picker: ColourTarget | null = null;
+	let initialColour: string | null = null;
+	let draft: string | null = null;
+	let pending = false;
+	let colourError = "";
+	let pickerTrigger: HTMLButtonElement | undefined;
+	let frame = 0;
+	let libraryOpen = false;
+	let libraryPreview: string | null = null;
+	let libraryTrigger: HTMLButtonElement;
+	let pendingEdit: Promise<unknown> = Promise.resolve();
+	let savingAppearance: Promise<unknown> | undefined;
 
 	let fonts: string[] = [];
 	onMount(async () => {
 		fonts = await invoke("get_fonts");
 	});
+	onDestroy(() => {
+		if (frame) cancelAnimationFrame(frame);
+	});
 
 	let fileInput: HTMLInputElement;
 	let solidColourInput: HTMLInputElement;
-	let backgroundColourInput: HTMLInputElement;
+	let canvas: HTMLCanvasElement;
+
+	$: current = instance.states[state];
+	$: bold = current.style.includes("Bold");
+	$: italic = current.style.includes("Italic");
+	$: preview = libraryPreview
+		? { ...current, image_override: libraryPreview }
+		: picker === "icon"
+			? { ...current, icon_colour: draft }
+			: picker === "background"
+				? { ...current, background_colour: draft ?? "transparent" }
+				: current;
+	$: queuePreview(canvas, preview, instance.action.states[state]?.image ?? instance.action.icon);
+
+	function queuePreview(canvas: HTMLCanvasElement, appearance: ActionState, fallback: string) {
+		if (!canvas) return;
+		cancelAnimationFrame(frame);
+		frame = requestAnimationFrame(() => {
+			void renderImage(canvas, null, appearance, fallback, false, false, true, false, false, 0);
+		});
+	}
+
+	function openColour(target: ColourTarget, trigger: HTMLButtonElement) {
+		closeLibrary(false);
+		if (picker === target) {
+			closeColour();
+			return;
+		}
+		initialColour = target === "icon" ? (current.icon_colour ?? null) : current.background_colour;
+		if (initialColour === "transparent") initialColour = null;
+		draft = initialColour;
+		colourError = "";
+		pickerTrigger = trigger;
+		picker = target;
+	}
+
+	function closeColour(restoreFocus = true) {
+		const trigger = pickerTrigger;
+		picker = null;
+		pickerTrigger = undefined;
+		if (restoreFocus) void tick().then(() => trigger?.focus());
+	}
+
+	async function applyColour(colour: string | null) {
+		const target = picker;
+		if (!target || pending) return;
+		const context = instance.context;
+		const index = state;
+		pending = true;
+		colourError = "";
+		try {
+			const save = pendingEdit.then(() => invoke<ActionState>("set_action_colour", { context, index, target, colour }));
+			savingAppearance = save;
+			const saved = await save;
+			if (instance.context === context && instance.states[index]) {
+				instance.states[index] =
+					target === "icon"
+						? { ...instance.states[index], icon_colour: saved.icon_colour }
+						: { ...instance.states[index], background_colour: saved.background_colour };
+			}
+			closeColour();
+		} catch (error) {
+			console.error(error);
+			colourError = $t("colour_picker.error");
+		} finally {
+			pending = false;
+			savingAppearance = undefined;
+		}
+	}
+
+	function toggleLibrary() {
+		if (libraryOpen) {
+			closeLibrary();
+			return;
+		}
+		closeColour(false);
+		libraryOpen = true;
+	}
+
+	function closeLibrary(restoreFocus = true) {
+		libraryOpen = false;
+		libraryPreview = null;
+		if (restoreFocus) void tick().then(() => libraryTrigger?.focus());
+	}
+
+	async function applyLibraryIcon(source: string) {
+		const index = state;
+		const context = instance.context;
+		pending = true;
+		const save = pendingEdit.then(async () => {
+			const image = await resizeImage(source);
+			if (!image) throw Error("Could not render SVG");
+			await invoke("set_library_icon", { context, index, image });
+			return image;
+		});
+		savingAppearance = save;
+		try {
+			const image = await save;
+			if (context === instance.context && instance.states[index]) {
+				instance.states[index] = { ...instance.states[index], image_override: image };
+			}
+			closeLibrary();
+		} finally {
+			pending = false;
+			savingAppearance = undefined;
+		}
+	}
+
+	function updateState(changes: Partial<ActionState>, index = state) {
+		const next = { ...instance.states[index], ...changes };
+		instance.states[index] = next;
+		const context = instance.context;
+		pendingEdit = pendingEdit.then(() => invoke("set_state", { context, index, state: next })).catch(console.error);
+	}
 
 	function adjustImageScale(delta: number) {
-		const next = (instance.states[state].image_scale || 100) + delta;
-		instance.states[state].image_scale = Math.max(10, Math.min(200, next));
+		const next = (current.image_scale || 100) + delta;
+		updateState({ image_scale: Math.max(10, Math.min(200, next)) });
+	}
+
+	function importImage(file: File) {
+		const index = state;
+		const context = instance.context;
+		const reader = new FileReader();
+		reader.onload = async () => {
+			const source = reader.result;
+			if (typeof source !== "string") return;
+			const resized = await resizeImage(source);
+			await savingAppearance?.catch(() => {});
+			if (instance.context === context && instance.states[index]) updateState({ image_override: resized ?? source }, index);
+		};
+		reader.readAsDataURL(file);
 	}
 
 	function handleDrop(event: DragEvent) {
 		event.preventDefault();
-
 		const file = event.dataTransfer?.files?.[0];
-		if (!file || !file.type.startsWith("image/")) return;
-		const reader = new FileReader();
-
-		reader.onload = async () => {
-			let result = reader.result?.toString();
-			if (result) {
-				let resized = await resizeImage(result);
-				if (resized) instance.states[state].image_override = resized;
-				else instance.states[state].image_override = result;
-			}
-		};
-
-		reader.readAsDataURL(file);
+		if (file?.type.startsWith("image/")) importImage(file);
 	}
 
-	function update(instance: ActionInstance) {
-		bold = instance.states[state].style.includes("Bold");
-		italic = instance.states[state].style.includes("Italic");
+	function updateStyle(bold: boolean, italic: boolean) {
+		const style = bold && italic ? "Bold Italic" : bold ? "Bold" : italic ? "Italic" : "Regular";
+		updateState({ style });
 	}
-	$: update(instance);
-	$: invoke("set_state", { context: instance.context, index: state, state: instance.states[state] });
 
-	let canvas: HTMLCanvasElement;
-	$: renderImage(canvas, null, instance.states[state], instance.action.states[state]?.image ?? instance.action.icon, false, false, true, false, false, 0);
+	function updateAlignment(input: HTMLSelectElement) {
+		updateState({ alignment: input.value as ActionState["alignment"] });
+	}
+
+	function updateNumber(field: "size" | "stroke_size", input: HTMLInputElement) {
+		if (input.validity.valid && Number.isInteger(input.valueAsNumber)) updateState({ [field]: input.valueAsNumber });
+	}
 </script>
 
 <svelte:window
 	on:keydown={(event) => {
-		if (event.key == "Escape") showEditor = false;
+		if (event.key !== "Escape" || pending) return;
+		if (libraryOpen) closeLibrary();
+		else if (picker) closeColour();
+		else showEditor = false;
 	}}
 />
 
-<div class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 p-2 text-neutral-300 bg-neutral-700 border border-neutral-600 rounded-lg z-10">
+<div
+	class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 p-2 text-neutral-300 bg-neutral-700 border border-neutral-600 rounded-lg z-10 max-h-[calc(100vh-2rem)] overflow-y-auto"
+	style="color-scheme: dark"
+>
 	<div class="flex flex-row">
 		<div class="select-wrapper m-1 w-full">
-			<select class="w-full bg-neutral-600! border-neutral-500!" bind:value={state} aria-label={$t("instance_editor.state")}>
+			<select
+				class="w-full bg-neutral-600! border-neutral-500!"
+				bind:value={state}
+				on:change={() => {
+					closeColour(false);
+					closeLibrary(false);
+				}}
+				disabled={pending}
+				aria-label={$t("instance_editor.state")}
+			>
 				{#each instance.states as _, i}
 					<option value={i}>{$t("instance_editor.state.n", { n: i + 1 })}</option>
 				{/each}
 			</select>
 		</div>
-		<button class="ml-2 mr-1 float-right text-xl text-neutral-300" on:click={() => (showEditor = false)} aria-label={$t("settings.close")}>✕</button>
+		<button class="ml-2 mr-1 float-right text-xl text-neutral-300" on:click={() => (showEditor = false)} disabled={pending} aria-label={$t("settings.close")}
+			>✕</button
+		>
 	</div>
-	<div class="flex flex-row mx-1">
+	<fieldset class="flex flex-row mx-1 min-w-0" disabled={pending}>
 		<div class="flex flex-col justify-center items-center mt-2 mb-1">
 			<button
 				on:click={(event) => {
@@ -89,10 +242,10 @@
 				on:drop={handleDrop}
 				on:contextmenu={(event) => {
 					event.preventDefault();
-					if (instance.states[state].image_override) instance.states[state].image_override = null;
+					if (current.image_override) updateState({ image_override: null });
 					// Support further resetting the base image to the manifest value as a migration path
 					// for profiles where the base image and user override image were indistinguishable.
-					else instance.states[state].image = instance.action.states[state]?.image ?? instance.action.icon;
+					else updateState({ image: instance.action.states[state]?.image ?? instance.action.icon });
 				}}
 				title={$t("instance_editor.image.hint")}
 				aria-label={$t("instance_editor.image.hint")}
@@ -127,25 +280,32 @@
 					+
 				</button>
 			</div>
+			<div class="mt-2 flex items-center gap-1">
+				{#each targets as target}
+					{@const colour = target === "icon" ? current.icon_colour : current.background_colour}
+					<button
+						type="button"
+						class="flex items-center gap-1 rounded-md border border-neutral-500 px-1.5 py-0.5 text-xs text-neutral-100 hover:bg-neutral-600"
+						aria-expanded={picker === target}
+						on:click={(event) => openColour(target, event.currentTarget)}
+					>
+						<span
+							class="colour-chip size-3 rounded-sm border border-neutral-400"
+							class:transparent={!colour || colour === "transparent"}
+							style:background-color={colour ?? "transparent"}
+							aria-hidden="true"
+						></span>
+						{$t("colour_picker." + target)}
+					</button>
+				{/each}
+			</div>
 			<button
-				on:click={() => backgroundColourInput.click()}
-				on:focus={() => {
-					if (navigator.userAgent.toLowerCase().includes("mac")) backgroundColourInput.className = "";
-				}}
-				on:mouseover={() => {
-					if (navigator.userAgent.toLowerCase().includes("mac")) backgroundColourInput.className = "";
-				}}
-				on:blur={() => {
-					if (navigator.userAgent.toLowerCase().includes("mac")) backgroundColourInput.className = "absolute invisible w-0 h-0";
-				}}
-				on:mouseleave={() => {
-					if (navigator.userAgent.toLowerCase().includes("mac")) backgroundColourInput.className = "absolute invisible w-0 h-0";
-				}}
-				class="mt-1 px-0.5 text-sm text-neutral-300 bg-neutral-600 hover:bg-neutral-500 transition-colors border border-neutral-500 rounded-lg"
+				bind:this={libraryTrigger}
+				type="button"
+				class="mt-1.5 rounded-md border border-neutral-500 px-2 py-0.5 text-xs text-neutral-100 hover:bg-neutral-600"
+				aria-expanded={libraryOpen}
+				on:click={toggleLibrary}>{$t("icon_library.title")}</button
 			>
-				{$t("instance_editor.background")}
-				<input bind:this={backgroundColourInput} type="color" bind:value={instance.states[state].background_colour} class="absolute invisible w-0 h-0" />
-			</button>
 			<button
 				on:click={() => solidColourInput.click()}
 				on:focus={() => {
@@ -176,7 +336,7 @@
 						if (!context) return;
 						context.fillStyle = solidColourInput.value;
 						context.fillRect(0, 0, canvas.width, canvas.height);
-						instance.states[state].image_override = canvas.toDataURL("image/png");
+						updateState({ image_override: canvas.toDataURL("image/png"), icon_colour: null });
 					}}
 				/>
 			</button>
@@ -186,20 +346,10 @@
 			type="file"
 			class="hidden"
 			accept="image/*"
-			on:change={async () => {
-				if (!fileInput.files || fileInput.files.length == 0) return;
-				const reader = new FileReader();
-
-				reader.onload = async () => {
-					let result = reader.result?.toString();
-					if (result) {
-						let resized = await resizeImage(result);
-						if (resized) instance.states[state].image_override = resized;
-						else instance.states[state].image_override = result;
-					}
-				};
-
-				reader.readAsDataURL(fileInput.files[0]);
+			on:change={() => {
+				const file = fileInput.files?.[0];
+				if (file) importImage(file);
+				fileInput.value = "";
 			}}
 		/>
 
@@ -207,7 +357,8 @@
 			<div class="flex flex-row items-center space-x-2">
 				<label for="editor-text">{$t("instance_editor.text")}</label>
 				<textarea
-					bind:value={instance.states[state].text_override}
+					value={current.text_override ?? ""}
+					on:input={(event) => updateState({ text_override: event.currentTarget.value })}
 					placeholder={instance.states[state].text}
 					rows="1"
 					class="w-full px-1 text-neutral-300 bg-neutral-600 border border-neutral-500 rounded-lg resize-none"
@@ -218,30 +369,48 @@
 				<label for="editor-colour" class="mr-2">{$t("instance_editor.colour")}</label>
 				<input
 					type="color"
-					bind:value={instance.states[state].colour}
+					value={current.colour}
+					on:input={(event) => updateState({ colour: event.currentTarget.value })}
 					class="mr-2 px-0.5 bg-neutral-600 border border-neutral-500 rounded-lg"
 					id="editor-colour"
 				/>
 				<label for="editor-show" class="mr-2">{$t("instance_editor.show")}</label>
-				<input type="checkbox" bind:checked={instance.states[state].show} class="mr-4 mt-1 scale-125" id="editor-show" />
-				<select bind:value={instance.states[state].alignment} class="px-1! py-0.5!" aria-label={$t("instance_editor.alignment")}>
-					<option value="top">{$t("instance_editor.alignment.top")}</option>
-					<option value="middle">{$t("instance_editor.alignment.middle")}</option>
-					<option value="bottom">{$t("instance_editor.alignment.bottom")}</option>
-				</select>
+				<input
+					type="checkbox"
+					checked={current.show}
+					on:change={(event) => updateState({ show: event.currentTarget.checked })}
+					class="mr-4 mt-1 scale-125"
+					id="editor-show"
+				/>
+				<div class="select-wrapper">
+					<select
+						value={current.alignment}
+						on:change={(event) => updateAlignment(event.currentTarget)}
+						class="bg-neutral-600! border-neutral-500! py-0.5! pr-8!"
+						aria-label={$t("instance_editor.alignment")}
+					>
+						<option value="top">{$t("instance_editor.alignment.top")}</option>
+						<option value="middle">{$t("instance_editor.alignment.middle")}</option>
+						<option value="bottom">{$t("instance_editor.alignment.bottom")}</option>
+					</select>
+				</div>
 			</div>
 			<div class="flex flex-row items-center">
 				<label for="editor-stroke" class="mr-2">{$t("instance_editor.stroke")}</label>
 				<input
 					type="color"
-					bind:value={instance.states[state].stroke_colour}
+					value={current.stroke_colour}
+					on:input={(event) => updateState({ stroke_colour: event.currentTarget.value })}
 					class="mr-2 px-0.5 bg-neutral-600 border border-neutral-500 rounded-lg"
 					id="editor-stroke"
 				/>
 				<label for="editor-outline" class="mr-2">{$t("instance_editor.outline")}</label>
 				<input
 					type="number"
-					bind:value={instance.states[state].stroke_size}
+					min="0"
+					max="65535"
+					value={current.stroke_size}
+					on:input={(event) => updateNumber("stroke_size", event.currentTarget)}
 					class="px-0.5 w-14 text-neutral-300 bg-neutral-600 border border-neutral-500 rounded-lg"
 					id="editor-outline"
 				/>
@@ -250,7 +419,8 @@
 				<label for="editor-font" class="mr-2">{$t("instance_editor.font")}</label>
 				<input
 					list="families"
-					bind:value={instance.states[state].family}
+					value={current.family}
+					on:input={(event) => updateState({ family: event.currentTarget.value })}
 					placeholder={$t("instance_editor.font.placeholder")}
 					class="w-full px-1 text-neutral-300 bg-neutral-600 border border-neutral-500 rounded-lg"
 					id="editor-font"
@@ -275,29 +445,60 @@
 				<label for="editor-bold" class="mr-3 font-bold">B</label>
 				<input
 					type="checkbox"
-					bind:checked={bold}
-					on:change={() => (instance.states[state].style = bold && italic ? "Bold Italic" : bold ? "Bold" : italic ? "Italic" : "Regular")}
+					checked={bold}
+					on:change={(event) => updateStyle(event.currentTarget.checked, italic)}
 					class="mr-4 mt-1 scale-125"
 					id="editor-bold"
 				/>
 				<label for="editor-italic" class="mr-3 italic">I</label>
 				<input
 					type="checkbox"
-					bind:checked={italic}
-					on:change={() => (instance.states[state].style = bold && italic ? "Bold Italic" : bold ? "Bold" : italic ? "Italic" : "Regular")}
+					checked={italic}
+					on:change={(event) => updateStyle(bold, event.currentTarget.checked)}
 					class="mr-4 mt-1 scale-125"
 					id="editor-italic"
 				/>
 				<label for="editor-underline" class="mr-3 underline">U</label>
-				<input type="checkbox" bind:checked={instance.states[state].underline} class="mr-4 mt-1 scale-125" id="editor-underline" />
+				<input
+					type="checkbox"
+					checked={current.underline}
+					on:change={(event) => updateState({ underline: event.currentTarget.checked })}
+					class="mr-4 mt-1 scale-125"
+					id="editor-underline"
+				/>
 				<label for="editor-size" class="mr-2">{$t("instance_editor.font.size")}</label>
 				<input
 					type="number"
-					bind:value={instance.states[state].size}
+					min="0"
+					max="65535"
+					value={current.size}
+					on:input={(event) => updateNumber("size", event.currentTarget)}
 					class="px-0.5 w-14 text-neutral-300 bg-neutral-600 border border-neutral-500 rounded-lg"
 					id="editor-size"
 				/>
 			</div>
 		</div>
-	</div>
+	</fieldset>
+	{#if libraryOpen}
+		<IconLibrary onPreview={(source) => (libraryPreview = source)} onApply={applyLibraryIcon} onClose={() => closeLibrary()} />
+	{:else if picker}
+		{#key picker}
+			<ActionColorPicker
+				value={initialColour}
+				title={$t("colour_picker.title." + picker)}
+				resetLabel={$t(picker === "icon" ? "colour_picker.original" : "colour_picker.transparent")}
+				{pending}
+				error={colourError}
+				onPreview={(next) => (draft = next)}
+				onApply={applyColour}
+				onCancel={() => closeColour()}
+			/>
+		{/key}
+	{/if}
 </div>
+
+<style>
+	.colour-chip.transparent {
+		background: repeating-conic-gradient(#737373 0% 25%, #404040 0% 50%) 0 0 / 6px 6px;
+	}
+</style>

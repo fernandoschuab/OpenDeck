@@ -1,6 +1,6 @@
 {
   "schema-version": 1,
-  "started-at": "2026-11-28T16:09:15.023012+00:00",
+  "started-at": "2026-11-29T00:05:31.136483+00:00",
   "status": "done",
   "answers": {
     "target": "sync",
@@ -10,15 +10,15 @@
   },
   "queue": [
     {
-      "item": "006-switch-profile-wheel",
-      "feature-dir": "_reversa_forward/006-switch-profile-wheel",
+      "item": "008-biblioteca-svg",
+      "feature-dir": "_reversa_forward/008-biblioteca-svg",
       "status": "done",
       "last-stage": "done",
-      "note": "5/5 ações concluídas, 18 testes Rust, check/build Deno e editor com IPC simulado aprovados."
+      "note": "4/4 ações. 23 testes Rust, check e build Deno, fluxo de interface e WebKit aprovados."
     }
   ],
   "warnings": [
     "allowLegacyEdits=true com allowedPaths=[]",
-    "Giro e pressão em hardware físico pendentes. Build passou com avisos do bundler."
+    "Validação em hardware físico pendente."
   ]
 }

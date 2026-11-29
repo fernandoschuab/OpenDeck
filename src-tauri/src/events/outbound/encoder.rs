@@ -52,7 +52,8 @@ pub async fn dial_rotate(device: &str, index: u8, ticks: i16) -> Result<(), anyh
 
 	if profile_picker::is_picker(instance) {
 		let settings = instance.settings.clone();
-		let image = profile_picker::rotate(&context, &settings, &mut locks.device_stores, ticks)?;
+		let background = instance.states.get(instance.current_state as usize).map(|state| state.background_colour.clone()).unwrap_or_default();
+		let image = profile_picker::rotate(&context, &settings, &background, &mut locks.device_stores, ticks)?;
 		let result = super::devices::update_image((&context).into(), None, Some(image)).await;
 		if result.is_err() {
 			profile_picker::reset(&context);

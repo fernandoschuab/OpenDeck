@@ -1,4 +1,4 @@
-use crate::shared::{ActionInstance, Encoder, config_dir};
+use crate::shared::{ActionInstance, ActionState, Encoder, config_dir};
 use crate::store::profiles::{LocksMut, get_slot_mut};
 
 use std::path::{Path, PathBuf};
@@ -8,20 +8,76 @@ use image::imageops::overlay;
 use image::{DynamicImage, Rgba, RgbaImage};
 use log::{trace, warn};
 use serde_json::{Map, Value};
-use streamdeck_strip_render::layout::{LayoutItem, PixmapSource};
+use streamdeck_strip_render::{
+	get_incremental_renderer,
+	layout::{LayoutItem, PixmapSource},
+	strip_renderer::StripRenderer,
+};
 
-pub async fn generate_encoder_image(context: &crate::shared::Context, fallback: &[u8], locks: &mut LocksMut<'_>) -> Result<DynamicImage, anyhow::Error> {
+const BACKGROUND_LAYER: &str = "$opendeck-user-background";
+
+pub fn new_renderer(mut layout: Value) -> Result<StripRenderer, anyhow::Error> {
+	let items = layout.get_mut("items").and_then(Value::as_array_mut).context("encoder layout has no items")?;
+	// Keep relative stacking and leave the lowest layer available for the user's background.
+	let mut layers: Vec<_> = items.iter().map(|item| item.get("zOrder").and_then(Value::as_u64).unwrap_or(0)).collect();
+	layers.sort_unstable();
+	layers.dedup();
+	for item in items.iter_mut() {
+		let order = item.get("zOrder").and_then(Value::as_u64).unwrap_or(0);
+		let rank = layers.binary_search(&order).unwrap() + 1;
+		if let Some(fields) = item.as_object_mut() {
+			fields.insert("zOrder".to_owned(), Value::from(rank));
+		}
+	}
+	items.push(serde_json::json!({
+		"key": BACKGROUND_LAYER,
+		"type": "text",
+		"rect": [0, 0, 200, 100],
+	}));
+	get_incremental_renderer(layout, None)
+}
+
+pub fn set_background(renderer: &mut StripRenderer, colour: &str) -> Result<(), anyhow::Error> {
+	renderer.set_feedback(serde_json::json!({ (BACKGROUND_LAYER): { "background": colour } }))?;
+	Ok(())
+}
+
+#[derive(serde::Deserialize)]
+pub struct EncoderIcon {
+	colour: String,
+	image: String,
+}
+
+impl EncoderIcon {
+	fn for_state(&self, state: &ActionState) -> Option<String> {
+		(state.icon_colour.as_deref() == Some(self.colour.as_str()) && self.image.starts_with("data:image/png;base64,") && self.image.len() <= 600_000).then(|| self.image.clone())
+	}
+}
+
+fn background_pixel(colour: &str) -> Rgba<u8> {
+	let rgb = colour.strip_prefix('#').filter(|hex| hex.len() == 6).and_then(|hex| u32::from_str_radix(hex, 16).ok()).unwrap_or(0);
+	Rgba([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255])
+}
+
+pub async fn generate_encoder_image(context: &crate::shared::Context, fallback: &[u8], icon: Option<&EncoderIcon>, locks: &mut LocksMut<'_>) -> Result<DynamicImage, anyhow::Error> {
 	let slot = get_slot_mut(context, locks).await?;
 	if let Some(instance) = slot.as_ref().filter(|instance| crate::profile_picker::is_picker(instance)) {
 		let context = instance.context.clone();
 		let settings = instance.settings.clone();
-		return crate::profile_picker::render(&context, &settings, &mut locks.device_stores);
+		let background = instance.states.get(instance.current_state as usize).map(|state| state.background_colour.clone()).unwrap_or_default();
+		return crate::profile_picker::render(&context, &settings, &background, &mut locks.device_stores);
 	}
+
+	let background = slot
+		.as_ref()
+		.and_then(|instance| instance.states.get(instance.current_state as usize))
+		.map(|state| background_pixel(&state.background_colour))
+		.unwrap_or(Rgba([0, 0, 0, 255]));
 
 	// We need to borrow the encoder instance to render the image, so we'll take it, then give it back when we're done.
 	let img = if let Some(instance) = slot {
 		if let Some(mut encoder) = instance.action.encoder.take() {
-			let result = get_encoder_image(&mut encoder, instance).context("Failed to render encoder image");
+			let result = get_encoder_image(&mut encoder, instance, icon).context("Failed to render encoder image");
 			instance.action.encoder = Some(encoder);
 			Some(result?)
 		} else {
@@ -39,7 +95,7 @@ pub async fn generate_encoder_image(context: &crate::shared::Context, fallback: 
 			// to rendering what was provided to this function call.
 			trace!("No encoder instance / config found for action; using fallback image");
 
-			let mut fallback_canvas = RgbaImage::from_pixel(200, 100, Rgba([0, 0, 0, 255]));
+			let mut fallback_canvas = RgbaImage::from_pixel(200, 100, background);
 			let fallback_img = image::load_from_memory(fallback)
 				.context("Failed to decode fallback image")?
 				.resize(72, 72, image::imageops::FilterType::Nearest);
@@ -51,7 +107,7 @@ pub async fn generate_encoder_image(context: &crate::shared::Context, fallback: 
 	}
 }
 
-fn get_encoder_image(encoder: &mut Encoder, instance: &ActionInstance) -> Result<DynamicImage, anyhow::Error> {
+fn get_encoder_image(encoder: &mut Encoder, instance: &ActionInstance, icon: Option<&EncoderIcon>) -> Result<DynamicImage, anyhow::Error> {
 	let Some(ref mut renderer) = encoder.layout_parsed else {
 		// Something's gone horribly wrong here; we should have a layout. Render a blank image.
 		return Ok(DynamicImage::new_rgb8(200, 100));
@@ -74,7 +130,8 @@ fn get_encoder_image(encoder: &mut Encoder, instance: &ActionInstance) -> Result
 
 	// Similar to the title, except for the rendered icon.
 	let state_image = &instance.states[state_idx].image.trim();
-	let override_icon = instance.states[state_idx].image_override.clone();
+	let state = &instance.states[state_idx];
+	let override_icon = icon.and_then(|icon| icon.for_state(state)).or_else(|| state.image_override.clone());
 
 	// We need to do small item corrections here.
 	let mut feedback = Map::new();
@@ -124,8 +181,35 @@ fn get_encoder_image(encoder: &mut Encoder, instance: &ActionInstance) -> Result
 	}
 
 	// Send changes to the renderer; note that the overrides are NOOP if they haven't changed.
+	set_background(renderer, &state.background_colour)?;
 	renderer.set_icon_override(override_icon);
 	renderer.set_title_override(override_title);
 	renderer.set_feedback(Value::Object(feedback))?;
 	Ok(DynamicImage::ImageRgba8(renderer.get_image()))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn user_background_preserves_black_foreground_and_can_be_removed() {
+		let mut renderer = new_renderer(serde_json::json!({
+			"id": "user-background-test",
+			"items": [{
+				"key": "foreground",
+				"type": "text",
+				"rect": [20, 30, 60, 40],
+				"background": "#000000"
+			}]
+		}))
+		.unwrap();
+		set_background(&mut renderer, "#CA4819").unwrap();
+		let image = renderer.get_image();
+		assert_eq!(*image.get_pixel(0, 0), Rgba([202, 72, 25, 255]));
+		assert_eq!(*image.get_pixel(40, 40), Rgba([0, 0, 0, 255]));
+
+		set_background(&mut renderer, "transparent").unwrap();
+		assert_eq!(*renderer.get_image().get_pixel(0, 0), Rgba([0, 0, 0, 255]));
+	}
 }

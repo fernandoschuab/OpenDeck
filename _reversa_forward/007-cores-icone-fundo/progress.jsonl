@@ -1,0 +1,5 @@
+{"ts": "2026-11-28T19:40:39.507144+00:00", "action": "T001", "status": "done", "files": ["src-tauri/src/events/frontend/instances.rs", "src-tauri/src/shared.rs", "src-tauri/src/main.rs", "src/lib/ActionState.ts"]}
+{"ts": "2026-11-28T19:40:39.507144+00:00", "action": "T002", "status": "done", "files": ["src/lib/rendererHelper.ts", "src-tauri/src/encoder_layouts.rs", "src-tauri/src/events/outbound/encoder.rs", "src-tauri/src/profile_picker.rs"]}
+{"ts": "2026-11-28T19:40:39.507144+00:00", "action": "T003", "status": "done", "files": ["src/components/ActionColorPicker.svelte", "src/lib/actionColours.ts", "translations/pt_BR.json", "translations/en.json"]}
+{"ts": "2026-11-28T19:40:39.507144+00:00", "action": "T004", "status": "done", "files": ["src/components/InstanceEditor.svelte"]}
+{"ts": "2026-11-28T19:40:39.507144+00:00", "action": "T005", "status": "done", "files": ["src-tauri/src/shared.rs", "src-tauri/src/encoder_layouts.rs"]}

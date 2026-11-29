@@ -1,9 +1,9 @@
 {
   "schema-version": 1,
-  "feature-dir": "_reversa_forward/006-switch-profile-wheel",
-  "feature-id": "006",
-  "short-name": "switch-profile-wheel",
-  "started-at": "2026-11-28T16:09:15.023012+00:00",
+  "feature-dir": "_reversa_forward/008-biblioteca-svg",
+  "feature-id": "008",
+  "short-name": "biblioteca-svg",
+  "started-at": "2026-11-29T00:05:31.136483+00:00",
   "stages-completed": [
     "requirements",
     "plan",

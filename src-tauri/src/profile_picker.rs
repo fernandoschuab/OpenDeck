@@ -6,7 +6,7 @@ use dashmap::DashMap;
 use image::DynamicImage;
 use serde_json::Value;
 use std::sync::{LazyLock, Mutex};
-use streamdeck_strip_render::{get_incremental_renderer, strip_renderer::StripRenderer};
+use streamdeck_strip_render::strip_renderer::StripRenderer;
 
 pub const STARTERPACK: &str = "com.amansprojects.starterpack.sdPlugin";
 pub const SWITCH_PROFILE: &str = "com.amansprojects.starterpack.switchprofile";
@@ -96,17 +96,17 @@ pub fn reset(context: &ActionContext) {
 	PREVIEWS.remove(context);
 }
 
-pub fn rotate(context: &ActionContext, settings: &Value, stores: &mut DeviceStores, ticks: i16) -> Result<DynamicImage> {
+pub fn rotate(context: &ActionContext, settings: &Value, background: &str, stores: &mut DeviceStores, ticks: i16) -> Result<DynamicImage> {
 	let Some(choices) = Choices::read(context, settings, stores)? else {
 		reset(context);
-		return render_profiles(None, None, None);
+		return render_profiles(None, None, None, background);
 	};
 	let highlighted = choices.highlighted(context);
 	let Some(profile) = choices.rotate(highlighted, ticks) else {
-		return render_profiles(None, None, None);
+		return render_profiles(None, None, None, background);
 	};
 	let (previous, next) = choices.neighbors(profile);
-	let image = render_profiles(previous, Some(profile), next)?;
+	let image = render_profiles(previous, Some(profile), next, background)?;
 	PREVIEWS.insert(
 		context.clone(),
 		Preview {
@@ -127,13 +127,13 @@ pub fn confirm(context: &ActionContext, settings: &Value, stores: &mut DeviceSto
 	}))
 }
 
-pub fn render(context: &ActionContext, settings: &Value, stores: &mut DeviceStores) -> Result<DynamicImage> {
+pub fn render(context: &ActionContext, settings: &Value, background: &str, stores: &mut DeviceStores) -> Result<DynamicImage> {
 	let Some(choices) = Choices::read(context, settings, stores)? else {
-		return render_profiles(None, None, None);
+		return render_profiles(None, None, None, background);
 	};
 	let highlighted = choices.highlighted(context);
 	let (previous, next) = choices.neighbors(highlighted);
-	render_profiles(previous, Some(highlighted), next)
+	render_profiles(previous, Some(highlighted), next, background)
 }
 
 fn profile_label(profile: &str) -> std::borrow::Cow<'_, str> {
@@ -143,15 +143,15 @@ fn profile_label(profile: &str) -> std::borrow::Cow<'_, str> {
 	}
 }
 
-fn render_profiles(previous: Option<&str>, current: Option<&str>, next: Option<&str>) -> Result<DynamicImage> {
+fn render_profiles(previous: Option<&str>, current: Option<&str>, next: Option<&str>, background: &str) -> Result<DynamicImage> {
 	let mut renderer = RENDERER.lock().map_err(|_| anyhow::anyhow!("profile picker renderer lock poisoned"))?;
 	if renderer.is_none() {
-		*renderer = Some(get_incremental_renderer(
-			serde_json::from_str::<Value>(include_str!("../../static/encoder_layouts/profile-picker.json"))?,
-			None,
-		)?);
+		*renderer = Some(crate::encoder_layouts::new_renderer(serde_json::from_str::<Value>(include_str!(
+			"../../static/encoder_layouts/profile-picker.json"
+		))?)?);
 	}
 	let renderer = renderer.as_mut().unwrap();
+	crate::encoder_layouts::set_background(renderer, background)?;
 	renderer.set_feedback(serde_json::json!({
 		"previous": profile_label(previous.unwrap_or("")),
 		"profile": profile_label(current.unwrap_or("—")),
@@ -216,9 +216,9 @@ mod tests {
 
 	#[test]
 	fn strip_renders_three_rows_with_an_accent_and_clears_unused_rows() {
-		let grouped = render_profiles(Some("Music"), Some("Work/OBS"), Some("Studio")).unwrap().to_rgba8();
-		let plain = render_profiles(Some("Music"), Some("OBS"), Some("Studio")).unwrap().to_rgba8();
-		let single = render_profiles(None, Some("OBS"), None).unwrap().to_rgba8();
+		let grouped = render_profiles(Some("Music"), Some("Work/OBS"), Some("Studio"), "transparent").unwrap().to_rgba8();
+		let plain = render_profiles(Some("Music"), Some("OBS"), Some("Studio"), "transparent").unwrap().to_rgba8();
+		let single = render_profiles(None, Some("OBS"), None, "transparent").unwrap().to_rgba8();
 		assert_eq!(grouped.dimensions(), (200, 100));
 		assert_ne!(grouped, plain);
 		let has_text = |image: &image::RgbaImage, start, end| image.enumerate_pixels().any(|(_, y, p)| y >= start && y < end && p.0[..3].iter().any(|&channel| channel > 80));
