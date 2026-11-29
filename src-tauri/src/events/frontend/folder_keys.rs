@@ -126,6 +126,7 @@ pub fn create(locks: &mut LocksMut<'_>, context: Context, action: Action, name: 
 			states: action.states.clone(),
 			action,
 			settings: serde_json::json!({ "folder": id }),
+			close_app_on_hold: false,
 			current_state: 0,
 			children: None,
 		};
@@ -323,6 +324,7 @@ mod tests {
 			action,
 			current_state: 0,
 			settings: serde_json::json!({}),
+			close_app_on_hold: false,
 			children: None,
 		}
 	}

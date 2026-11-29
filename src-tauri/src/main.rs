@@ -1,6 +1,7 @@
 // Prevents additional console window on Windows in release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app_launcher;
 mod application_watcher;
 mod device_sleep;
 mod elgato;
@@ -90,6 +91,8 @@ async fn main() {
 			frontend::icon_library::edit_icon_library,
 			frontend::icon_library::import_icon_files,
 			frontend::instances::set_instance_settings,
+			frontend::instances::set_close_app_on_hold,
+			app_launcher::can_close_app_windows,
 			frontend::instances::set_child_delay,
 			frontend::instances::update_image,
 			frontend::instances::trigger_virtual_press,

@@ -7,5 +7,6 @@ export type ActionInstance = {
 	states: ActionState[];
 	current_state: number;
 	settings: any;
+	close_app_on_hold?: boolean;
 	children: ActionInstance[] | null;
 };

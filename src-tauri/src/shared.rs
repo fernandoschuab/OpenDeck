@@ -518,6 +518,8 @@ pub struct ActionInstance {
 	pub states: Vec<ActionState>,
 	pub current_state: u16,
 	pub settings: serde_json::Value,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub close_app_on_hold: bool,
 	pub children: Option<Vec<ActionInstance>>,
 }
 

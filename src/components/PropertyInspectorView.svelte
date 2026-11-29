@@ -4,6 +4,7 @@
 	import { FOLDER_ACTION, pagesIn, type Profile } from "$lib/Profile";
 
 	import FolderInspector from "./FolderInspector.svelte";
+	import LaunchAppHoldSetting from "./LaunchAppHoldSetting.svelte";
 	import SwitchProfileInspector from "./SwitchProfileInspector.svelte";
 	import { parseActionContext } from "$lib/Context";
 	import { t } from "$lib/i18n";
@@ -71,7 +72,7 @@
 			iframe.style.left = "";
 			iframe.style.top = "";
 			iframe.style.width = "100%";
-			iframe.style.height = "100%";
+			iframe.style.height = "";
 			iframe.style.display = $inspectedInstance == context ? "block" : "none";
 			iframe.contentWindow?.postMessage({ event: "windowClosed" }, getWebserverUrl());
 		}
@@ -186,9 +187,24 @@
 	const isSwitchProfile = (instance: ActionInstance) =>
 		instance.action.plugin === "com.amansprojects.starterpack.sdPlugin" && instance.action.uuid === "com.amansprojects.starterpack.switchprofile";
 	$: inspectedSwitchProfile = instances.find((instance) => instance.context === $inspectedInstance && isSwitchProfile(instance));
+	$: inspectedLaunchApp = instances.find((instance) => {
+		if (
+			instance.context !== $inspectedInstance ||
+			instance.action.uuid !== "me.amankhanna.oadesktopentry.launchapp" ||
+			instance.action.plugin !== "me.amankhanna.oadesktopentry.sdPlugin"
+		)
+			return false;
+		const context = parseActionContext(instance.context);
+		return context.controller === "Keypad" && context.index === 0;
+	});
 
 	function applySwitchProfileSettings(instance: ActionInstance, settings: Record<string, unknown>) {
 		instance.settings = settings;
+		profile = profile;
+	}
+
+	function applyLaunchAppHoldSetting(instance: ActionInstance, enabled: boolean) {
+		instance.close_app_on_hold = enabled;
 		profile = profile;
 	}
 
@@ -229,7 +245,11 @@
 	}}
 />
 
-<div class="grow min-h-64 max-h-96 overflow-auto bg-neutral-800 border-t border-neutral-700" bind:this={iframeContainer}>
+<div
+	class="grow min-h-64 max-h-96 overflow-auto bg-neutral-800 border-t border-neutral-700 flex-col"
+	class:launch-app-inspector={!!inspectedLaunchApp}
+	bind:this={iframeContainer}
+>
 	<button
 		bind:this={iframeClosePopup}
 		on:click={() => closePopup(iframePopupsOpen[iframePopupsOpen.length - 1])}
@@ -275,6 +295,7 @@
 				title={$t("property_inspector.title")}
 				class="w-full h-full hidden"
 				class:block!={$inspectedInstance == instance.context}
+				class:launch-app-frame={inspectedLaunchApp?.context === instance.context}
 				src={getWebserverUrl(instance.action.property_inspector + "|opendeck_property_inspector")}
 				name={instance.context}
 				bind:this={iframes[instance.context]}
@@ -282,4 +303,24 @@
 			/>
 		{/if}
 	{/each}
+	{#if inspectedLaunchApp}
+		{@const launcher = inspectedLaunchApp}
+		{#key launcher.context}
+			<LaunchAppHoldSetting instance={launcher} onSettings={(enabled) => applyLaunchAppHoldSetting(launcher, enabled)} />
+		{/key}
+	{/if}
 </div>
+
+<style>
+	.launch-app-inspector {
+		display: flex;
+		overflow: hidden;
+	}
+
+	.launch-app-frame {
+		flex: 1 1 0;
+		min-height: 0;
+		height: 0;
+		color-scheme: dark;
+	}
+</style>

@@ -43,6 +43,7 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 			states: action.states.clone(),
 			current_state: 0,
 			settings: serde_json::Value::Object(serde_json::Map::new()),
+			close_app_on_hold: false,
 			children: None,
 		};
 		children.push(instance.clone());
@@ -71,6 +72,7 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 			states: action.states.clone(),
 			current_state: 0,
 			settings: serde_json::Value::Object(serde_json::Map::new()),
+			close_app_on_hold: false,
 			children: if matches!(action.uuid.as_str(), "opendeck.multiaction" | "opendeck.toggleaction") {
 				Some(vec![])
 			} else {
@@ -447,6 +449,23 @@ pub async fn set_instance_settings(context: ActionContext, settings: serde_json:
 				log::warn!("Failed to redraw the profile picker: {error}");
 			}
 		}
+	}
+	Ok(())
+}
+
+#[command]
+pub async fn set_close_app_on_hold(context: ActionContext, enabled: bool) -> Result<(), Error> {
+	let mut locks = acquire_locks_mut().await;
+	let instance = get_instance_mut(&context, &mut locks)
+		.await?
+		.filter(|instance| crate::app_launcher::supports(instance))
+		.ok_or_else(|| anyhow::anyhow!("This key does not support closing an app on hold"))?;
+	let previous = std::mem::replace(&mut instance.close_app_on_hold, enabled);
+	if let Err(error) = save_profile_now(&context.device, &mut locks).await {
+		if let Ok(Some(instance)) = get_instance_mut(&context, &mut locks).await {
+			instance.close_app_on_hold = previous;
+		}
+		return Err(error.into());
 	}
 	Ok(())
 }

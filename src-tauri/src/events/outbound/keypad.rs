@@ -3,7 +3,7 @@ use super::{GenericInstancePayload, send_to_plugin};
 use crate::events::frontend::instances::{key_moved, update_state};
 use crate::events::frontend::profiles::{Navigation, native_page_target, navigate};
 use crate::shared::{ActionContext, Context, OPEN_FOLDER};
-use crate::store::profiles::{acquire_locks_mut, active_page, get_slot_mut, mark_profile_stale};
+use crate::store::profiles::{acquire_locks, acquire_locks_mut, active_page, get_slot, get_slot_mut, mark_profile_stale};
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -11,11 +11,29 @@ use std::time::Duration;
 use dashmap::DashMap;
 use serde::Serialize;
 use tauri::Manager;
+use tokio::time::Instant;
 
-static KEY_DOWN_TARGETS: LazyLock<DashMap<(String, u8), Context>> = LazyLock::new(DashMap::new);
+const APP_HOLD_DURATION: Duration = Duration::from_millis(800);
+
+struct AppHold {
+	started: Instant,
+	desktop_entry: String,
+	close_requested: bool,
+}
+
+struct KeyPress {
+	context: Context,
+	app_hold: Option<AppHold>,
+}
+
+static KEY_DOWN_TARGETS: LazyLock<DashMap<(String, u8), KeyPress>> = LazyLock::new(DashMap::new);
 
 pub fn clear_presses(device: &str) {
 	KEY_DOWN_TARGETS.retain(|(id, _), _| id != device);
+}
+
+pub fn cancel_app_hold(context: &ActionContext) {
+	KEY_DOWN_TARGETS.remove_if(&(context.device.clone(), context.position), |_, press| press.app_hold.is_some() && press.context == context.into());
 }
 
 fn show_alert(context: ActionContext) {
@@ -23,6 +41,30 @@ fn show_alert(context: ActionContext) {
 		use tauri::Emitter;
 		let _ = window.emit("show_alert", context);
 	}
+}
+
+async fn request_app_close(context: ActionContext, desktop_entry: String) {
+	if let Err(error) = crate::app_launcher::close_windows(&desktop_entry).await {
+		log::warn!("Failed to close app windows: {error:#}");
+		show_alert(context);
+	}
+}
+
+async fn close_app_if_held(context: Context, started: Instant, desktop_entry: String) {
+	tokio::time::sleep_until(started + APP_HOLD_DURATION).await;
+	{
+		let locks = acquire_locks().await;
+		let Ok(Some(instance)) = get_slot(&context, &locks).await else { return };
+		if crate::app_launcher::hold_target(instance) != Some(desktop_entry.as_str()) {
+			return;
+		}
+		let Some(mut press) = KEY_DOWN_TARGETS.get_mut(&(context.device.clone(), context.position)) else {
+			return;
+		};
+		let Some(hold) = press.app_hold.as_mut().filter(|hold| hold.started == started) else { return };
+		hold.close_requested = true;
+	}
+	request_app_close(ActionContext::from_context(context, 0), desktop_entry).await;
 }
 
 #[derive(Serialize)]
@@ -47,12 +89,38 @@ pub async fn key_down(device: &str, key: u8) -> Result<(), anyhow::Error> {
 	};
 
 	let _ = key_moved(crate::APP_HANDLE.get().unwrap(), context.clone(), true).await;
-	KEY_DOWN_TARGETS.insert((device.to_owned(), key), context.clone());
+	let press_key = (device.to_owned(), key);
+	if KEY_DOWN_TARGETS.get(&press_key).is_some_and(|press| press.context == context && press.app_hold.is_some()) {
+		return Ok(());
+	}
+	KEY_DOWN_TARGETS.insert(
+		press_key.clone(),
+		KeyPress {
+			context: context.clone(),
+			app_hold: None,
+		},
+	);
 	if context.is_folder_back() {
 		return Ok(());
 	}
 
 	let Some(instance) = get_slot_mut(&context, &mut locks).await? else { return Ok(()) };
+	if let Some(desktop_entry) = crate::app_launcher::hold_target(instance).map(str::to_owned) {
+		let started = Instant::now();
+		KEY_DOWN_TARGETS.insert(
+			press_key,
+			KeyPress {
+				context: context.clone(),
+				app_hold: Some(AppHold {
+					started,
+					desktop_entry: desktop_entry.clone(),
+					close_requested: false,
+				}),
+			},
+		);
+		tokio::spawn(close_app_if_held(context, started, desktop_entry));
+		return Ok(());
+	}
 	if instance.action.uuid == "opendeck.multiaction" {
 		let children = instance.children.clone().unwrap_or_default();
 		let delays: Vec<u64> = instance
@@ -165,6 +233,7 @@ pub async fn key_down(device: &str, key: u8) -> Result<(), anyhow::Error> {
 }
 
 pub async fn key_up(device: &str, key: u8) -> Result<(), anyhow::Error> {
+	let released = Instant::now();
 	let mut locks = acquire_locks_mut().await;
 	let (profile, address) = active_page(device, &locks.profile_stores, &mut locks.device_stores)?;
 	let context = Context {
@@ -177,10 +246,10 @@ pub async fn key_up(device: &str, key: u8) -> Result<(), anyhow::Error> {
 	};
 
 	let _ = key_moved(crate::APP_HANDLE.get().unwrap(), context.clone(), false).await;
-	let Some((_, expected_context)) = KEY_DOWN_TARGETS.remove(&(device.to_owned(), key)) else {
+	let Some((_, press)) = KEY_DOWN_TARGETS.remove(&(device.to_owned(), key)) else {
 		return Ok(());
 	};
-	if context != expected_context {
+	if context != press.context {
 		return Ok(());
 	}
 
@@ -191,6 +260,28 @@ pub async fn key_up(device: &str, key: u8) -> Result<(), anyhow::Error> {
 	}
 	let slot = profile.page_at(address).and_then(|page| page.keys.get(key as usize)).and_then(Option::as_ref);
 	let Some(snapshot) = slot else { return Ok(()) };
+	if let Some(hold) = press.app_hold {
+		if hold.close_requested || crate::app_launcher::hold_target(snapshot) != Some(hold.desktop_entry.as_str()) {
+			return Ok(());
+		}
+		if released >= hold.started + APP_HOLD_DURATION {
+			let context = snapshot.context.clone();
+			drop(locks);
+			tokio::spawn(request_app_close(context, hold.desktop_entry));
+			return Ok(());
+		}
+		send_to_plugin(
+			&snapshot.action.plugin,
+			&KeyEvent {
+				event: "keyDown",
+				action: snapshot.action.uuid.clone(),
+				context: snapshot.context.clone(),
+				device: snapshot.context.device.clone(),
+				payload: GenericInstancePayload::new(snapshot),
+			},
+		)
+		.await?;
+	}
 	if snapshot.action.uuid == OPEN_FOLDER {
 		let target = snapshot
 			.settings
