@@ -8,7 +8,7 @@
 	export let title: string;
 	export let subtitle: string;
 	export let id: string;
-	export let resetLabel: string;
+	export let resetLabel: string | undefined = undefined;
 	export let allowOpacity = false;
 	export let applyLabel: string | undefined = undefined;
 	export let pending = false;
@@ -151,8 +151,9 @@
 			{#if view === "palette"}
 				<div class="families" role="group" aria-label={$t("colour_picker.families")}>
 					{#each palette as family, index (family.key)}
-						<button class="family" type="button" aria-pressed={familyIndex === index} disabled={pending} on:click={() => selectColour(family.shades[6])}>
-							<span class="dot" style:background-color={family.shades[6]} aria-hidden="true"></span>
+						{@const representative = family.shades[6] ?? family.shades[0]}
+						<button class="family" type="button" aria-pressed={familyIndex === index} disabled={pending} on:click={() => selectColour(representative)}>
+							<span class="dot" class:basic-dot={family.key === "basic"} style:background-color={representative} aria-hidden="true"></span>
 							{$t("colour_picker.family." + family.key)}
 						</button>
 					{/each}
@@ -160,18 +161,23 @@
 				{@const family = palette[familyIndex]}
 				<div class="colour-panel shades-panel">
 					<div class="panel-heading">
-						<h3>{$t("colour_picker.family_shades", { name: $t("colour_picker.family." + family.key) })}</h3>
+						<h3>
+							{family.key === "basic"
+								? $t("colour_picker.family.basic")
+								: $t("colour_picker.family_shades", { name: $t("colour_picker.family." + family.key) })}
+						</h3>
 						<code>{rgb}</code>
 					</div>
-					<div class="shades" role="group" aria-label={$t("colour_picker.shades")}>
+					<div class="shades" class:basic-shades={family.key === "basic"} role="group" aria-label={$t("colour_picker.shades")}>
 						{#each family.shades as shade (shade)}
+							{@const label = family.key === "basic" ? $t(shade === "#FFFFFF" ? "colour_picker.white" : "colour_picker.black") : shade}
 							<button
 								class="shade"
 								type="button"
 								style:background-color={shade}
-								aria-label={shade}
+								aria-label={label}
 								aria-pressed={rgb === shade}
-								title={shade}
+								title={label}
 								disabled={pending}
 								on:click={() => selectColour(shade)}
 							></button>
@@ -266,7 +272,9 @@
 	</div>
 
 	<footer class="picker-footer">
-		<button type="button" disabled={pending} on:click={() => onApply(null)}>{resetLabel}</button>
+		{#if resetLabel}
+			<button type="button" disabled={pending} on:click={() => onApply(null)}>{resetLabel}</button>
+		{/if}
 		<div class="footer-actions">
 			<button type="button" disabled={pending} on:click={onCancel}>{$t("colour_picker.cancel")}</button>
 			<button type="button" class="primary" disabled={invalid || pending} on:click={() => onApply(colour)}>{applyLabel ?? $t("colour_picker.apply")}</button>
@@ -415,6 +423,13 @@
 		gap: 0.25rem;
 		margin-top: 0.625rem;
 	}
+	.basic-dot {
+		background-image: linear-gradient(135deg, #fff 50%, #000 50%);
+	}
+	.basic-shades {
+		grid-template-columns: repeat(2, minmax(0, 3.5rem));
+	}
+
 	.shade {
 		aspect-ratio: 1.4;
 		border: 1px solid #0004;

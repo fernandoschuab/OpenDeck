@@ -314,6 +314,8 @@ pub async fn set_state(context: ActionContext, index: u16, state: ActionState) -
 pub enum ColourTarget {
 	Icon,
 	Background,
+	Text,
+	Stroke,
 }
 
 fn colour_value(colour: Option<String>, target: &ColourTarget) -> Result<Option<String>, anyhow::Error> {
@@ -339,22 +341,36 @@ pub async fn set_action_colour(context: ActionContext, index: u16, target: Colou
 	let state = instance.states.get_mut(index as usize).ok_or_else(|| Error::new("action state not found".to_owned()))?;
 	let original = state.clone();
 	let changed = match target {
-		ColourTarget::Icon => state.icon_colour != colour,
-		ColourTarget::Background => state.background_colour != colour.as_deref().unwrap_or("transparent"),
+		ColourTarget::Icon => std::mem::replace(&mut state.icon_colour, colour) != state.icon_colour,
+		ColourTarget::Background => {
+			let new_colour = colour.unwrap_or_else(|| "transparent".to_owned());
+			std::mem::replace(&mut state.background_colour, new_colour) != state.background_colour
+		}
+		ColourTarget::Text | ColourTarget::Stroke => {
+			let new_colour = colour.ok_or_else(|| anyhow::anyhow!("text and outline require an RGB colour"))?;
+			let field = match target {
+				ColourTarget::Text => &mut state.colour,
+				_ => &mut state.stroke_colour,
+			};
+			std::mem::replace(field, new_colour) != *field
+		}
 	};
 	if !changed {
 		return Ok(original);
 	}
-	match target {
-		ColourTarget::Icon => state.icon_colour = colour,
-		ColourTarget::Background => state.background_colour = colour.unwrap_or_else(|| "transparent".to_owned()),
-	}
 	let result = state.clone();
+	let title_update = matches!(target, ColourTarget::Text | ColourTarget::Stroke).then(|| instance.clone());
 	if let Err(error) = save_profile_now(&context.device, &mut locks).await {
 		if let Ok(Some(instance)) = get_instance_mut(&context, &mut locks).await {
 			instance.states[index as usize] = original;
 		}
 		return Err(error.into());
+	}
+	drop(locks);
+	if let Some(instance) = title_update
+		&& let Err(error) = crate::events::outbound::states::title_parameters_did_change(&instance, index).await
+	{
+		log::warn!("Failed to notify plugin of updated title colours: {error}");
 	}
 	Ok(result)
 }
@@ -551,5 +567,9 @@ mod colour_tests {
 		assert!(colour_value(Some("#ff000080".into()), &ColourTarget::Icon).is_err());
 		assert!(colour_value(Some("#ff0000yy".into()), &ColourTarget::Background).is_err());
 		assert_eq!(colour_value(Some("#fa5252".into()), &ColourTarget::Icon).unwrap().as_deref(), Some("#FA5252"));
+		for target in [ColourTarget::Text, ColourTarget::Stroke] {
+			assert!(colour_value(Some("#ff000080".into()), &target).is_err());
+			assert_eq!(colour_value(Some("#fFfFfF".into()), &target).unwrap().as_deref(), Some("#FFFFFF"));
+		}
 	}
 }

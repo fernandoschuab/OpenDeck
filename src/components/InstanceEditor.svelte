@@ -15,7 +15,13 @@
 	export let showEditor: boolean;
 
 	const targets = ["icon", "background"] as const;
-	type ColourTarget = (typeof targets)[number];
+	const colourFields = {
+		icon: "icon_colour",
+		background: "background_colour",
+		text: "colour",
+		stroke: "stroke_colour",
+	} as const;
+	type ColourTarget = keyof typeof colourFields;
 
 	let state = 0;
 	let picker: ColourTarget | null = null;
@@ -63,6 +69,8 @@
 		image_scale: libraryOpen && libraryPreview ? libraryScale : current.image_scale,
 		icon_colour: picker === "icon" ? draft : libraryOpen && libraryPreview ? libraryColour : current.icon_colour,
 		background_colour: picker === "background" ? (draft ?? "transparent") : current.background_colour,
+		colour: picker === "text" ? (draft ?? current.colour) : current.colour,
+		stroke_colour: picker === "stroke" ? (draft ?? current.stroke_colour) : current.stroke_colour,
 	};
 	$: queuePreview(libraryOpen && !picker ? libraryCanvas : canvas, preview, instance.action.states[state]?.image ?? instance.action.icon);
 
@@ -79,7 +87,7 @@
 			closeColour();
 			return;
 		}
-		initialColour = target === "icon" ? (libraryOpen ? libraryColour : (current.icon_colour ?? null)) : current.background_colour;
+		initialColour = target === "icon" && libraryOpen ? libraryColour : (current[colourFields[target]] ?? null);
 		if (initialColour === "transparent") initialColour = null;
 		draft = initialColour;
 		colourError = "";
@@ -109,10 +117,8 @@
 			savingAppearance = save;
 			const saved = await save;
 			if (instance.context === context && instance.states[index]) {
-				instance.states[index] =
-					target === "icon"
-						? { ...instance.states[index], icon_colour: saved.icon_colour }
-						: { ...instance.states[index], background_colour: saved.background_colour };
+				const field = colourFields[target];
+				instance.states[index] = { ...instance.states[index], [field]: saved[field] };
 			}
 			closeColour();
 		} catch (error) {
@@ -360,7 +366,7 @@
 					value={initialColour}
 					title={$t("colour_picker.title." + picker)}
 					subtitle={libraryIconName ?? instance.action.name}
-					resetLabel={$t(picker === "icon" ? "colour_picker.original" : "colour_picker.transparent")}
+					resetLabel={picker === "icon" ? $t("colour_picker.original") : picker === "background" ? $t("colour_picker.transparent") : undefined}
 					allowOpacity={picker === "background"}
 					{pending}
 					error={colourError}
@@ -532,13 +538,17 @@
 					</div>
 					<div class="flex flex-row items-center">
 						<label for="editor-colour" class="mr-2">{$t("instance_editor.colour")}</label>
-						<input
-							type="color"
-							value={current.colour}
-							on:input={(event) => updateState({ colour: event.currentTarget.value })}
-							class="mr-2 px-0.5 bg-neutral-600 border border-neutral-500 rounded-lg"
+						<button
+							type="button"
 							id="editor-colour"
-						/>
+							class="text-colour-control"
+							aria-label={$t("colour_picker.title.text")}
+							aria-expanded={picker === "text"}
+							bind:this={colourButtons.text}
+							on:click={() => openColour("text")}
+						>
+							<span style:background-color={current.colour} aria-hidden="true"></span>
+						</button>
 						<label for="editor-show" class="mr-2">{$t("instance_editor.show")}</label>
 						<input
 							type="checkbox"
@@ -562,13 +572,17 @@
 					</div>
 					<div class="flex flex-row items-center">
 						<label for="editor-stroke" class="mr-2">{$t("instance_editor.stroke")}</label>
-						<input
-							type="color"
-							value={current.stroke_colour}
-							on:input={(event) => updateState({ stroke_colour: event.currentTarget.value })}
-							class="mr-2 px-0.5 bg-neutral-600 border border-neutral-500 rounded-lg"
+						<button
+							type="button"
 							id="editor-stroke"
-						/>
+							class="text-colour-control"
+							aria-label={$t("colour_picker.title.stroke")}
+							aria-expanded={picker === "stroke"}
+							bind:this={colourButtons.stroke}
+							on:click={() => openColour("stroke")}
+						>
+							<span style:background-color={current.stroke_colour} aria-hidden="true"></span>
+						</button>
 						<label for="editor-outline" class="mr-2">{$t("instance_editor.outline")}</label>
 						<input
 							type="number"
@@ -724,6 +738,27 @@
 
 	.library-canvas.transparent {
 		background: repeating-conic-gradient(#909090 0% 25%, #737373 0% 50%) 0 0 / 0.5rem 0.5rem;
+	}
+
+	.text-colour-control {
+		display: grid;
+		place-items: center;
+		width: 2rem;
+		height: 1.35rem;
+		margin-right: 0.5rem;
+		padding: 0.2rem;
+		border: 1px solid #737373;
+		border-radius: 0.4rem;
+		background: #454545;
+	}
+	.text-colour-control:hover {
+		background: #595959;
+	}
+	.text-colour-control > span {
+		width: 100%;
+		height: 100%;
+		border: 1px solid #ffffff30;
+		border-radius: 0.2rem;
 	}
 
 	.colour-chip.transparent {
