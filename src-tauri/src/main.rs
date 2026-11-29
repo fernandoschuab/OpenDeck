@@ -88,6 +88,7 @@ async fn main() {
 			frontend::instances::set_library_icon,
 			frontend::icon_library::get_icon_library,
 			frontend::icon_library::edit_icon_library,
+			frontend::icon_library::import_icon_files,
 			frontend::instances::set_instance_settings,
 			frontend::instances::set_child_delay,
 			frontend::instances::update_image,

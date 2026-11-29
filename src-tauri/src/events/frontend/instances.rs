@@ -316,12 +316,12 @@ pub enum ColourTarget {
 	Background,
 }
 
-fn colour_value(colour: Option<String>) -> Result<Option<String>, anyhow::Error> {
+fn colour_value(colour: Option<String>, target: &ColourTarget) -> Result<Option<String>, anyhow::Error> {
 	colour
 		.map(|colour| {
 			let hex = colour
 				.strip_prefix('#')
-				.filter(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+				.filter(|hex| (hex.len() == 6 || (hex.len() == 8 && matches!(target, ColourTarget::Background))) && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
 				.ok_or_else(|| anyhow::anyhow!("invalid RGB colour"))?;
 			Ok(format!("#{}", hex.to_ascii_uppercase()))
 		})
@@ -330,7 +330,7 @@ fn colour_value(colour: Option<String>) -> Result<Option<String>, anyhow::Error>
 
 #[command]
 pub async fn set_action_colour(context: ActionContext, index: u16, target: ColourTarget, colour: Option<String>) -> Result<ActionState, Error> {
-	let colour = colour_value(colour)?;
+	let colour = colour_value(colour, &target)?;
 	let mut locks = acquire_locks_mut().await;
 	if !is_active_context(&(&context).into(), &mut locks) {
 		return Err(Error::new("the action page changed".to_owned()));
@@ -359,24 +359,36 @@ pub async fn set_action_colour(context: ActionContext, index: u16, target: Colou
 	Ok(result)
 }
 
+#[derive(serde::Deserialize)]
+pub struct LibraryIconColour {
+	colour: Option<String>,
+}
+
 #[command]
-pub async fn set_library_icon(context: ActionContext, index: u16, image: String) -> Result<(), Error> {
+pub async fn set_library_icon(context: ActionContext, index: u16, image: String, icon_colour: Option<LibraryIconColour>) -> Result<(), Error> {
 	if !image.starts_with("data:image/png;base64,") || image.len() > 600_000 {
 		return Err(Error::new("invalid PNG icon".to_owned()));
 	}
+	let colour = icon_colour.map(|edit| colour_value(edit.colour, &ColourTarget::Icon)).transpose()?;
 	let mut locks = acquire_locks_mut().await;
 	if !is_active_context(&(&context).into(), &mut locks) {
 		return Err(Error::new("the action page changed".to_owned()));
 	}
 	let instance = get_instance_mut(&context, &mut locks).await?.ok_or_else(|| Error::new("action not found".to_owned()))?;
 	let state = instance.states.get_mut(index as usize).ok_or_else(|| Error::new("action state not found".to_owned()))?;
-	if state.image_override.as_ref() == Some(&image) {
+	if state.image_override.as_ref() == Some(&image) && colour.as_ref().is_none_or(|colour| &state.icon_colour == colour) {
 		return Ok(());
 	}
 	let original = state.image_override.replace(image);
+	let original_colour = state.icon_colour.clone();
+	if let Some(colour) = colour {
+		state.icon_colour = colour;
+	}
 	if let Err(error) = save_profile_now(&context.device, &mut locks).await {
 		if let Ok(Some(instance)) = get_instance_mut(&context, &mut locks).await {
-			instance.states[index as usize].image_override = original;
+			let state = &mut instance.states[index as usize];
+			state.image_override = original;
+			state.icon_colour = original_colour;
 		}
 		return Err(error.into());
 	}
@@ -519,4 +531,17 @@ pub async fn key_moved(app: &AppHandle, context: Context, pressed: bool) -> Resu
 	let window = app.get_webview_window("main").unwrap();
 	window.emit("key_moved", KeyMovedEvent { context, pressed })?;
 	Ok(())
+}
+
+#[cfg(test)]
+mod colour_tests {
+	use super::*;
+
+	#[test]
+	fn action_background_accepts_rgba_but_icon_accepts_only_rgb() {
+		assert_eq!(colour_value(Some("#ff000080".into()), &ColourTarget::Background).unwrap().as_deref(), Some("#FF000080"));
+		assert!(colour_value(Some("#ff000080".into()), &ColourTarget::Icon).is_err());
+		assert!(colour_value(Some("#ff0000yy".into()), &ColourTarget::Background).is_err());
+		assert_eq!(colour_value(Some("#fa5252".into()), &ColourTarget::Icon).unwrap().as_deref(), Some("#FA5252"));
+	}
 }

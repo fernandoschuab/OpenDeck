@@ -9,10 +9,7 @@ use std::sync::Mutex;
 
 const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
 const MAX_SVG_BYTES: usize = 128 * 1024;
-const MAX_LIBRARY_BYTES: usize = 8 * 1024 * 1024;
-const MAX_IMPORT_FILES: usize = 64;
 const MAX_COLLECTIONS: usize = 100;
-const MAX_ICONS: usize = 1_000;
 static LIBRARY_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Default, Serialize, Deserialize)]
@@ -49,7 +46,6 @@ pub enum LibraryEdit {
 	CreateCollection { name: String },
 	RenameCollection { collection_id: String, name: String },
 	RemoveCollection { collection_id: String },
-	ImportIcons { collection_id: String, icons: Vec<IconImport> },
 	RenameIcon { collection_id: String, icon_id: String, name: String },
 	RemoveIcon { collection_id: String, icon_id: String },
 }
@@ -104,6 +100,33 @@ impl IconLibrary {
 		Ok(name)
 	}
 
+	fn import(&mut self, collection_id: Option<String>, default_name: &str, icons: Vec<IconImport>) -> anyhow::Result<ImportResult> {
+		let mut collection_id = match collection_id {
+			Some(id) => Some(self.collection(&id)?.id.clone()),
+			None => self.collections.iter().find(|item| item.name.eq_ignore_ascii_case(default_name)).map(|item| item.id.clone()),
+		};
+		let mut imported = 0;
+		let mut rejected = Vec::new();
+		for (index, icon) in icons.into_iter().enumerate() {
+			let name = match name(&icon.name).and_then(|name| validate_svg(&icon.svg).map(|()| name)) {
+				Ok(name) => name,
+				Err(error) => {
+					rejected.push(RejectedIcon { index, reason: error.to_string() });
+					continue;
+				}
+			};
+			if collection_id.is_none() {
+				self.edit(LibraryEdit::CreateCollection { name: default_name.to_owned() })?;
+				collection_id = self.collections.last().map(|item| item.id.clone());
+			}
+			self.next_id = self.next_id.checked_add(1).context("library_limit")?;
+			let id = self.next_id.to_string();
+			self.collection(collection_id.as_deref().context("missing_collection")?)?.icons.push(Icon { id, name, svg: icon.svg });
+			imported += 1;
+		}
+		Ok(ImportResult { collection_id, imported, rejected })
+	}
+
 	fn edit(&mut self, edit: LibraryEdit) -> anyhow::Result<()> {
 		match edit {
 			LibraryEdit::CreateCollection { name: input } => {
@@ -123,30 +146,6 @@ impl IconLibrary {
 			LibraryEdit::RemoveCollection { collection_id } => {
 				let index = self.collections.iter().position(|collection| collection.id == collection_id).context("missing_collection")?;
 				self.collections.remove(index);
-			}
-			LibraryEdit::ImportIcons { collection_id, icons } => {
-				ensure!(!icons.is_empty() && icons.len() <= MAX_IMPORT_FILES, "import_limit");
-				let count = self.collections.iter().map(|collection| collection.icons.len()).sum::<usize>();
-				let total_bytes = self.collections.iter().flat_map(|collection| &collection.icons).map(|icon| icon.svg.len()).sum::<usize>();
-				let imported_bytes = icons.iter().map(|icon| icon.svg.len()).sum::<usize>();
-				ensure!(count + icons.len() <= MAX_ICONS && total_bytes + imported_bytes <= MAX_LIBRARY_BYTES, "library_limit");
-				let start_id = self.next_id;
-				let next_id = start_id.checked_add(icons.len() as u64).context("library_limit")?;
-				let new_icons = icons
-					.into_iter()
-					.enumerate()
-					.map(|(index, icon)| {
-						let name = name(&icon.name)?;
-						validate_svg(&icon.svg).map_err(|error| anyhow::anyhow!("{error}: {name}"))?;
-						Ok(Icon {
-							id: (start_id + index as u64 + 1).to_string(),
-							name,
-							svg: icon.svg,
-						})
-					})
-					.collect::<anyhow::Result<Vec<_>>>()?;
-				self.collection(&collection_id)?.icons.extend(new_icons);
-				self.next_id = next_id;
 			}
 			LibraryEdit::RenameIcon { collection_id, icon_id, name: input } => {
 				self.collection(&collection_id)?.icons.iter_mut().find(|icon| icon.id == icon_id).context("missing_icon")?.name = name(&input)?;
@@ -169,6 +168,35 @@ fn access_library(edit: Option<LibraryEdit>) -> anyhow::Result<IconLibrary> {
 		store.save()?;
 	}
 	Ok(store.value)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportResult {
+	collection_id: Option<String>,
+	imported: usize,
+	rejected: Vec<RejectedIcon>,
+}
+
+#[derive(Serialize)]
+struct RejectedIcon {
+	index: usize,
+	reason: String,
+}
+
+#[tauri::command]
+pub async fn import_icon_files(collection_id: Option<String>, default_name: String, icons: Vec<IconImport>) -> Result<ImportResult, Error> {
+	Ok(tokio::task::spawn_blocking(move || -> anyhow::Result<ImportResult> {
+		let _guard = LIBRARY_LOCK.lock().map_err(|_| anyhow::anyhow!("library_unavailable"))?;
+		let mut store = Store::new("icon-library", &config_dir(), IconLibrary::default())?;
+		let result = store.value.import(collection_id, &default_name, icons)?;
+		if result.imported > 0 {
+			store.save()?;
+		}
+		Ok(result)
+	})
+	.await
+	.context("library_unavailable")??)
 }
 
 #[tauri::command]
@@ -205,47 +233,28 @@ mod tests {
 	}
 
 	#[test]
-	fn import_is_atomic_and_ids_are_never_reused() {
+	fn large_import_keeps_valid_files_and_persists_unique_ids() {
 		let mut library = IconLibrary::default();
-		library.edit(LibraryEdit::CreateCollection { name: "Áudio".into() }).unwrap();
-		assert!(library.edit(LibraryEdit::CreateCollection { name: " áUDIO ".into() }).is_err());
-		let collection_id = library.collections[0].id.clone();
+		let invalid = library.import(None, "Importados", vec![import("Inválido", "<html/>")]).unwrap();
+		assert_eq!(invalid.imported, 0);
+		assert_eq!(invalid.rejected[0].reason, "invalid_svg");
+		assert!(library.collections.is_empty());
 
-		assert!(
-			library
-				.edit(LibraryEdit::ImportIcons {
-					collection_id: collection_id.clone(),
-					icons: vec![import("Música", VALID), import("Inválido", "<html/>")]
-				})
-				.is_err()
-		);
-		assert_eq!(library.next_id, 1);
-		assert!(library.collections[0].icons.is_empty());
-
-		library
-			.edit(LibraryEdit::ImportIcons {
-				collection_id: collection_id.clone(),
-				icons: vec![import("Música", VALID)],
-			})
-			.unwrap();
+		let mut pack = (0..1200).map(|index| import(&format!("Ícone {index}"), VALID)).collect::<Vec<_>>();
+		pack.insert(70, import("Inválido", "<html/>"));
+		let result = library.import(None, "Importados", pack).unwrap();
+		assert_eq!(result.imported, 1200);
+		assert_eq!(result.rejected[0].index, 70);
+		assert!(library.edit(LibraryEdit::CreateCollection { name: " importados ".into() }).is_err());
+		let collection_id = result.collection_id.unwrap();
 		let icon_id = library.collections[0].icons[0].id.clone();
-		library
-			.edit(LibraryEdit::RenameIcon {
-				collection_id: collection_id.clone(),
-				icon_id: icon_id.clone(),
-				name: "Som".into(),
-			})
-			.unwrap();
-
 		let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
 		let directory = std::env::temp_dir().join(format!("opendeck-icon-library-test-{}-{timestamp}", std::process::id()));
 		std::fs::create_dir(&directory).unwrap();
-		let store = Store::new("icon-library", &directory, library).unwrap();
-		store.save().unwrap();
-		let restored_store = Store::new("icon-library", &directory, IconLibrary::default()).unwrap();
+		Store::new("icon-library", &directory, library).unwrap().save().unwrap();
+		let mut restored = Store::new("icon-library", &directory, IconLibrary::default()).unwrap().value;
 		std::fs::remove_dir_all(&directory).unwrap();
-		let mut restored = restored_store.value;
-		assert_eq!(restored.collections[0].icons[0].name, "Som");
+		assert_eq!(restored.collections[0].icons.len(), 1200);
 		assert_eq!(restored.collections[0].icons[0].svg, VALID);
 		restored
 			.edit(LibraryEdit::RemoveIcon {
@@ -253,12 +262,7 @@ mod tests {
 				icon_id: icon_id.clone(),
 			})
 			.unwrap();
-		restored
-			.edit(LibraryEdit::ImportIcons {
-				collection_id,
-				icons: vec![import("Som", VALID)],
-			})
-			.unwrap();
-		assert_ne!(restored.collections[0].icons[0].id, icon_id);
+		restored.import(Some(collection_id), "Importados", vec![import("Novo", VALID)]).unwrap();
+		assert!(!restored.collections[0].icons.iter().any(|icon| icon.id == icon_id));
 	}
 }

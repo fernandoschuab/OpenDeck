@@ -38,6 +38,14 @@ pub fn new_renderer(mut layout: Value) -> Result<StripRenderer, anyhow::Error> {
 }
 
 pub fn set_background(renderer: &mut StripRenderer, colour: &str) -> Result<(), anyhow::Error> {
+	let opaque;
+	let colour = if colour.starts_with('#') && colour.len() == 9 && colour[1..].bytes().all(|byte| byte.is_ascii_hexdigit()) {
+		let Rgba([red, green, blue, _]) = background_pixel(colour);
+		opaque = format!("#{red:02X}{green:02X}{blue:02X}");
+		&opaque
+	} else {
+		colour
+	};
 	renderer.set_feedback(serde_json::json!({ (BACKGROUND_LAYER): { "background": colour } }))?;
 	Ok(())
 }
@@ -55,8 +63,18 @@ impl EncoderIcon {
 }
 
 fn background_pixel(colour: &str) -> Rgba<u8> {
-	let rgb = colour.strip_prefix('#').filter(|hex| hex.len() == 6).and_then(|hex| u32::from_str_radix(hex, 16).ok()).unwrap_or(0);
-	Rgba([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255])
+	let parsed = colour.strip_prefix('#').and_then(|hex| {
+		let value = u32::from_str_radix(hex, 16).ok()?;
+		match hex.len() {
+			6 => Some((value, 255)),
+			8 => Some((value >> 8, value & 0xff)),
+			_ => None,
+		}
+	});
+	let (rgb, alpha) = parsed.unwrap_or((0, 255));
+	// The encoder's physical background is black.
+	let channel = |shift: u32| ((((rgb >> shift) & 0xff) * alpha + 127) / 255) as u8;
+	Rgba([channel(16), channel(8), channel(0), 255])
 }
 
 pub async fn generate_encoder_image(context: &crate::shared::Context, fallback: &[u8], icon: Option<&EncoderIcon>, locks: &mut LocksMut<'_>) -> Result<DynamicImage, anyhow::Error> {
@@ -208,6 +226,10 @@ mod tests {
 		let image = renderer.get_image();
 		assert_eq!(*image.get_pixel(0, 0), Rgba([202, 72, 25, 255]));
 		assert_eq!(*image.get_pixel(40, 40), Rgba([0, 0, 0, 255]));
+
+		set_background(&mut renderer, "#FF000080").unwrap();
+		assert_eq!(*renderer.get_image().get_pixel(0, 0), background_pixel("#FF000080"));
+		assert_eq!(background_pixel("#FF000080"), Rgba([128, 0, 0, 255]));
 
 		set_background(&mut renderer, "transparent").unwrap();
 		assert_eq!(*renderer.get_image().get_pixel(0, 0), Rgba([0, 0, 0, 255]));
