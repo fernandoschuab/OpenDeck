@@ -52,13 +52,20 @@ pub fn set_background(renderer: &mut StripRenderer, colour: &str) -> Result<(), 
 
 #[derive(serde::Deserialize)]
 pub struct EncoderIcon {
-	colour: String,
+	colour: Option<String>,
+	scale: u8,
 	image: String,
 }
 
 impl EncoderIcon {
 	fn for_state(&self, state: &ActionState) -> Option<String> {
-		(state.icon_colour.as_deref() == Some(self.colour.as_str()) && self.image.starts_with("data:image/png;base64,") && self.image.len() <= 600_000).then(|| self.image.clone())
+		let scale = if state.image_scale == 0 { 100 } else { state.image_scale.max(10) };
+		(self.colour == state.icon_colour
+			&& self.scale == scale
+			&& (self.colour.is_some() || state.image_override.is_some())
+			&& self.image.starts_with("data:image/png;base64,")
+			&& self.image.len() <= 600_000)
+			.then(|| self.image.clone())
 	}
 }
 
@@ -209,6 +216,24 @@ fn get_encoder_image(encoder: &mut Encoder, instance: &ActionInstance, icon: Opt
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn encoder_artwork_requires_the_committed_icon_scale() {
+		let icon = EncoderIcon {
+			colour: None,
+			scale: 120,
+			image: "data:image/png;base64,AAAA".into(),
+		};
+		let mut state = ActionState {
+			image_override: Some("user.png".into()),
+			..Default::default()
+		};
+		assert_eq!(icon.for_state(&state), None);
+		state.image_scale = 120;
+		assert_eq!(icon.for_state(&state).as_deref(), Some(icon.image.as_str()));
+		state.icon_colour = Some("#FFFFFF".into());
+		assert_eq!(icon.for_state(&state), None);
+	}
 
 	#[test]
 	fn user_background_preserves_black_foreground_and_can_be_removed() {

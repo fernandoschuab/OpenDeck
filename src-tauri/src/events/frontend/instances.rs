@@ -365,9 +365,12 @@ pub struct LibraryIconColour {
 }
 
 #[command]
-pub async fn set_library_icon(context: ActionContext, index: u16, image: String, icon_colour: Option<LibraryIconColour>) -> Result<(), Error> {
+pub async fn set_library_icon(context: ActionContext, index: u16, image: String, icon_colour: Option<LibraryIconColour>, image_scale: Option<u8>) -> Result<(), Error> {
 	if !image.starts_with("data:image/png;base64,") || image.len() > 600_000 {
 		return Err(Error::new("invalid PNG icon".to_owned()));
+	}
+	if image_scale.is_some_and(|scale| !(10..=200).contains(&scale)) {
+		return Err(Error::new("invalid icon scale".to_owned()));
 	}
 	let colour = icon_colour.map(|edit| colour_value(edit.colour, &ColourTarget::Icon)).transpose()?;
 	let mut locks = acquire_locks_mut().await;
@@ -376,11 +379,15 @@ pub async fn set_library_icon(context: ActionContext, index: u16, image: String,
 	}
 	let instance = get_instance_mut(&context, &mut locks).await?.ok_or_else(|| Error::new("action not found".to_owned()))?;
 	let state = instance.states.get_mut(index as usize).ok_or_else(|| Error::new("action state not found".to_owned()))?;
-	if state.image_override.as_ref() == Some(&image) && colour.as_ref().is_none_or(|colour| &state.icon_colour == colour) {
+	if state.image_override.as_ref() == Some(&image) && colour.as_ref().is_none_or(|colour| &state.icon_colour == colour) && image_scale.is_none_or(|scale| state.image_scale == scale) {
 		return Ok(());
 	}
 	let original = state.image_override.replace(image);
 	let original_colour = state.icon_colour.clone();
+	let original_scale = state.image_scale;
+	if let Some(scale) = image_scale {
+		state.image_scale = scale;
+	}
 	if let Some(colour) = colour {
 		state.icon_colour = colour;
 	}
@@ -389,6 +396,7 @@ pub async fn set_library_icon(context: ActionContext, index: u16, image: String,
 			let state = &mut instance.states[index as usize];
 			state.image_override = original;
 			state.icon_colour = original_colour;
+			state.image_scale = original_scale;
 		}
 		return Err(error.into());
 	}

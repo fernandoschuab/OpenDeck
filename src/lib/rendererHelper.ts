@@ -47,7 +47,7 @@ type CanvasArtwork = {
 	mask?: HTMLCanvasElement;
 	tinted?: HTMLCanvasElement;
 	colour?: string;
-	png?: string;
+	encoder?: { colour: string | null; scale: number; image: string };
 };
 
 const artworkCache = new WeakMap<HTMLCanvasElement, CanvasArtwork>();
@@ -96,9 +96,26 @@ function tintArtwork(artwork: CanvasArtwork, image: HTMLImageElement, colour: st
 		context.fillRect(0, 0, tinted.width, tinted.height);
 		context.globalCompositeOperation = "source-over";
 		artwork.colour = colour;
-		artwork.png = undefined;
 	}
 	return tinted;
+}
+
+function encoderArtwork(artwork: CanvasArtwork, icon: HTMLImageElement | HTMLCanvasElement, colour: string | null, scale: number) {
+	if (artwork.encoder?.colour === colour && artwork.encoder.scale === scale) return artwork.encoder;
+	const canvas = document.createElement("canvas");
+	const width = icon instanceof HTMLImageElement ? icon.naturalWidth : icon.width;
+	const height = icon instanceof HTMLImageElement ? icon.naturalHeight : icon.height;
+	const factor = 288 / Math.max(width, height);
+	canvas.width = Math.max(1, Math.round(width * factor));
+	canvas.height = Math.max(1, Math.round(height * factor));
+	const context = canvas.getContext("2d");
+	if (!context) return;
+	context.imageSmoothingQuality = "high";
+	const scaledWidth = (canvas.width * scale) / 100;
+	const scaledHeight = (canvas.height * scale) / 100;
+	context.drawImage(icon, (canvas.width - scaledWidth) / 2, (canvas.height - scaledHeight) / 2, scaledWidth, scaledHeight);
+	artwork.encoder = { colour, scale, image: canvas.toDataURL("image/png") };
+	return artwork.encoder;
 }
 
 export async function renderImage(
@@ -152,19 +169,18 @@ export async function renderImage(
 		context.translate(-canvas.width / 2, -canvas.height / 2);
 	}
 
-	let encoderIcon: { colour: string; image: string } | undefined;
+	let encoderIcon: CanvasArtwork["encoder"];
 	if (image) {
 		const colour = state.icon_colour;
 		const icon = colour ? tintArtwork(artwork, image, colour) : image;
 		context.imageSmoothingQuality = "high";
-		const imageScale = Math.max(10, state.image_scale || 100) / 100;
-		const width = canvas.width * imageScale;
-		const height = canvas.height * imageScale;
+		const imageScale = Math.max(10, state.image_scale || 100);
+		const width = (canvas.width * imageScale) / 100;
+		const height = (canvas.height * imageScale) / 100;
 		context.drawImage(icon, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
 
-		if (colour && active && slotContext?.controller === "Encoder" && icon instanceof HTMLCanvasElement) {
-			artwork.png ??= icon.toDataURL("image/png");
-			encoderIcon = { colour, image: artwork.png };
+		if (active && slotContext?.controller === "Encoder" && (colour || (state.image_override && imageScale !== 100))) {
+			encoderIcon = encoderArtwork(artwork, icon, colour ?? null, imageScale);
 		}
 	}
 
@@ -277,4 +293,47 @@ export async function resizeImage(source: string): Promise<string | undefined> {
 	context.drawImage(image, xOffset, yOffset, xScaled, yScaled);
 
 	return canvas.toDataURL();
+}
+
+/** Fit the visible artwork into a square with 10% margins on each side. */
+export async function fitIconImage(source: string): Promise<string | undefined> {
+	const image = await loadImage(source).catch(() => undefined);
+	if (!image || !image.naturalWidth || !image.naturalHeight) return;
+
+	const sampling = document.createElement("canvas");
+	const factor = 768 / Math.max(image.naturalWidth, image.naturalHeight);
+	sampling.width = Math.max(1, Math.round(image.naturalWidth * factor));
+	sampling.height = Math.max(1, Math.round(image.naturalHeight * factor));
+	const sample = sampling.getContext("2d", { willReadFrequently: true });
+	if (!sample) return;
+	sample.drawImage(image, 0, 0, sampling.width, sampling.height);
+
+	const pixels = sample.getImageData(0, 0, sampling.width, sampling.height).data;
+	let left = sampling.width;
+	let top = sampling.height;
+	let right = -1;
+	let bottom = -1;
+	for (let y = 0; y < sampling.height; y++) {
+		for (let x = 0; x < sampling.width; x++) {
+			if (pixels[(y * sampling.width + x) * 4 + 3] === 0) continue;
+			left = Math.min(left, x);
+			top = Math.min(top, y);
+			right = Math.max(right, x);
+			bottom = y;
+		}
+	}
+	if (right < left) return;
+
+	const output = document.createElement("canvas");
+	output.width = output.height = 288;
+	const context = output.getContext("2d");
+	if (!context) return;
+	const width = right - left + 1;
+	const height = bottom - top + 1;
+	const scale = (output.width * 0.8) / Math.max(width, height);
+	const drawWidth = width * scale;
+	const drawHeight = height * scale;
+	context.imageSmoothingQuality = "high";
+	context.drawImage(sampling, left, top, width, height, (output.width - drawWidth) / 2, (output.height - drawHeight) / 2, drawWidth, drawHeight);
+	return output.toDataURL("image/png");
 }

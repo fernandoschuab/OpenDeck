@@ -6,7 +6,7 @@
 	import X from "phosphor-svelte/lib/X";
 
 	import { t } from "$lib/i18n";
-	import { renderImage, resizeImage } from "$lib/rendererHelper";
+	import { fitIconImage, getImage, renderImage, resizeImage } from "$lib/rendererHelper";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { onDestroy, onMount, tick } from "svelte";
@@ -30,6 +30,9 @@
 	let libraryCollection = "";
 	let appearanceTab: HTMLButtonElement;
 	let libraryPreview: string | null = null;
+	let libraryArtwork: { source: string; fitted: Promise<string | undefined> } | undefined;
+	let libraryScale = 100;
+	let fitError = false;
 	let libraryIconName: string | undefined;
 	let libraryColourEdit: { colour: string | null } | undefined;
 	let libraryColourButton: HTMLButtonElement | undefined;
@@ -57,6 +60,7 @@
 	$: preview = {
 		...current,
 		image_override: libraryOpen && libraryPreview ? libraryPreview : current.image_override,
+		image_scale: libraryOpen && libraryPreview ? libraryScale : current.image_scale,
 		icon_colour: picker === "icon" ? draft : libraryOpen && libraryPreview ? libraryColour : current.icon_colour,
 		background_colour: picker === "background" ? (draft ?? "transparent") : current.background_colour,
 	};
@@ -123,6 +127,7 @@
 	function openLibrary() {
 		if (libraryOpen) return;
 		closeColour(false);
+		libraryScale = Math.min(200, Math.max(10, current.image_scale || 100));
 		libraryOpen = true;
 	}
 
@@ -130,9 +135,29 @@
 		libraryOpen = false;
 		libraryBusy = false;
 		libraryPreview = null;
+		libraryArtwork = undefined;
 		libraryIconName = undefined;
 		libraryColourEdit = undefined;
 		if (restoreFocus) void tick().then(() => appearanceTab?.focus());
+	}
+
+	function artworkForLibrary(source: string) {
+		if (libraryArtwork?.source === source) return libraryArtwork;
+		libraryArtwork = { source, fitted: fitIconImage(source).catch(() => undefined) };
+		return libraryArtwork;
+	}
+
+	async function previewLibraryIcon(source: string | null, name?: string) {
+		libraryIconName = name;
+		if (!source) {
+			libraryArtwork = undefined;
+			libraryPreview = null;
+			return;
+		}
+		const artwork = artworkForLibrary(source);
+		libraryPreview = source;
+		const fitted = await artwork.fitted;
+		if (libraryArtwork === artwork && fitted) libraryPreview = fitted;
 	}
 
 	async function applyLibraryIcon(source: string) {
@@ -140,10 +165,11 @@
 		const context = instance.context;
 		pending = true;
 		const iconColour = libraryColourEdit;
+		const imageScale = libraryScale;
 		const save = pendingEdit.then(async () => {
-			const image = await resizeImage(source);
+			const image = await artworkForLibrary(source).fitted;
 			if (!image) throw Error("Could not render SVG");
-			await invoke("set_library_icon", { context, index, image, iconColour });
+			await invoke("set_library_icon", { context, index, image, iconColour, imageScale });
 			return image;
 		});
 		savingAppearance = save;
@@ -153,10 +179,39 @@
 				instance.states[index] = {
 					...instance.states[index],
 					image_override: image,
+					image_scale: imageScale,
 					...(iconColour && { icon_colour: iconColour.colour }),
 				};
 			}
 			closeLibrary();
+		} finally {
+			pending = false;
+			savingAppearance = undefined;
+		}
+	}
+
+	async function fitCurrentImage() {
+		if (pending) return;
+		const context = instance.context;
+		const index = state;
+		const fallback = instance.action.states[index]?.image ?? instance.action.icon;
+		const source = getImage(current.image_override ?? current.image, fallback);
+		fitError = false;
+		pending = true;
+		const save = pendingEdit.then(async () => {
+			const image = await fitIconImage(source);
+			if (!image) throw Error("No visible artwork");
+			await invoke("set_library_icon", { context, index, image, imageScale: 100 });
+			return image;
+		});
+		savingAppearance = save;
+		try {
+			const image = await save;
+			if (context === instance.context && instance.states[index]) {
+				instance.states[index] = { ...instance.states[index], image_override: image, image_scale: 100 };
+			}
+		} catch {
+			fitError = true;
 		} finally {
 			pending = false;
 			savingAppearance = undefined;
@@ -280,14 +335,21 @@
 					bind:collectionId={libraryCollection}
 					bind:colourButton={libraryColourButton}
 					iconColour={libraryColour}
+					backgroundColour={current.background_colour}
 					onPickColour={() => openColour("icon")}
-					onPreview={(source, name) => {
-						libraryPreview = source;
-						libraryIconName = name;
-					}}
+					bind:imageScale={libraryScale}
+					onPreview={previewLibraryIcon}
 					onApply={applyLibraryIcon}
 				>
-					<canvas slot="preview" bind:this={libraryCanvas} class="library-canvas" width={144} height={144} aria-label={$t("icon_library.preview")} />
+					<canvas
+						slot="preview"
+						bind:this={libraryCanvas}
+						class="library-canvas"
+						class:transparent={current.background_colour === "transparent"}
+						width={144}
+						height={144}
+						aria-label={$t("icon_library.preview")}
+					/>
 				</IconLibrary>
 			</div>
 		{/if}
@@ -319,6 +381,7 @@
 						on:change={() => {
 							closeColour(false);
 							closeLibrary(false);
+							fitError = false;
 						}}
 						disabled={pending}
 						aria-label={$t("instance_editor.state")}
@@ -381,6 +444,13 @@
 							+
 						</button>
 					</div>
+					<button
+						type="button"
+						class="mt-1.5 rounded-md border border-neutral-500 px-1.5 py-0.5 text-xs text-neutral-100 hover:bg-neutral-600"
+						on:click={fitCurrentImage}>{$t("instance_editor.image.fit")}</button
+					>
+					{#if fitError}<p class="mt-1 max-w-32 text-xs text-red-300" role="alert">{$t("instance_editor.image.fit_error")}</p>{/if}
+
 					<div class="mt-2 flex items-center gap-1">
 						{#each targets as target}
 							{@const colour = target === "icon" ? current.icon_colour : current.background_colour}
@@ -650,6 +720,10 @@
 		background: #141414;
 		border: 1px solid #5b5b5b;
 		border-radius: 0.65rem;
+	}
+
+	.library-canvas.transparent {
+		background: repeating-conic-gradient(#909090 0% 25%, #737373 0% 50%) 0 0 / 0.5rem 0.5rem;
 	}
 
 	.colour-chip.transparent {

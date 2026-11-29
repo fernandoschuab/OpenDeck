@@ -21,6 +21,8 @@
 	export let onPreview: (source: string | null, name?: string) => void;
 	export let onPickColour: () => void;
 	export let iconColour: string | null;
+	export let backgroundColour: string;
+	export let imageScale: number;
 	export let colourButton: HTMLButtonElement | undefined = undefined;
 	export let onApply: (source: string) => Promise<void>;
 	export let busy = true;
@@ -371,7 +373,13 @@
 	}
 </script>
 
-<section class="library" aria-label={$t("icon_library.title")} aria-busy={busy}>
+<section
+	class="library"
+	class:transparent-background={backgroundColour === "transparent"}
+	style:--key-background={backgroundColour}
+	aria-label={$t("icon_library.title")}
+	aria-busy={busy}
+>
 	<div
 		class="library-grid"
 		role="region"
@@ -606,6 +614,27 @@
 						<span class="colour-sample" class:has-colour={iconColour !== null} style:background-color={iconColour ?? undefined} aria-hidden="true"></span>
 						{$t("colour_picker.title.icon")}
 					</button>
+					<div class="preview-size">
+						<label>
+							<span class="size-heading">
+								<span>{$t("icon_library.icon_size")}</span>
+								<span class="size-value" aria-hidden="true">{imageScale}%</span>
+							</span>
+							<input
+								type="range"
+								min="10"
+								max="200"
+								step="1"
+								value={imageScale}
+								aria-valuetext={imageScale + "%"}
+								disabled={busy}
+								on:input={(event) => (imageScale = event.currentTarget.valueAsNumber)}
+							/>
+						</label>
+						{#if imageScale !== 100}
+							<button class="empty-link" type="button" disabled={busy} on:click={() => (imageScale = 100)}>{$t("icon_library.reset_size")}</button>
+						{/if}
+					</div>
 				{:else}
 					<p class="preview-caption">{$t("icon_library.select_icon")}</p>
 				{/if}
@@ -958,6 +987,9 @@
 		width: 2.6rem;
 		height: 2.6rem;
 		border-radius: 0.4rem;
+		background: linear-gradient(var(--key-background), var(--key-background)) #141414;
+	}
+	.transparent-background .icon-surface {
 		background: repeating-conic-gradient(#909090 0% 25%, #737373 0% 50%) 0 0 / 0.5rem 0.5rem;
 	}
 	.icon-surface img,
@@ -1054,6 +1086,33 @@
 		background-image: none;
 	}
 
+	.preview-size {
+		align-self: stretch;
+		margin-top: 0.2rem;
+		padding-top: 0.5rem;
+		border-top: 1px solid #525252;
+	}
+	.size-heading {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 0.35rem;
+		margin-bottom: 0.15rem;
+	}
+	.size-value {
+		color: #a8caff;
+		font-variant-numeric: tabular-nums;
+	}
+	.preview-size input {
+		width: 100%;
+		accent-color: #93bafa;
+		vertical-align: middle;
+	}
+	.preview-size button {
+		margin-top: 0.25rem;
+		font-size: 0.75rem;
+	}
+
 	.preview-actions .apply {
 		flex: 1;
 	}
@@ -1110,6 +1169,7 @@
 			border-top: 1px solid #4b4b4b;
 		}
 		.preview-body {
+			width: min(100%, 25rem);
 			display: grid;
 			grid-template-columns: 2.75rem minmax(0, 1fr);
 			column-gap: 0.65rem;
@@ -1118,8 +1178,11 @@
 		.preview-art {
 			grid-area: 1 / 1 / span 2 / 2;
 		}
+		.preview-size,
 		.change-colour {
 			grid-column: 2;
+		}
+		.change-colour {
 			justify-self: start;
 			margin-top: 0.25rem;
 		}
