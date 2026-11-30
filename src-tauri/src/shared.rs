@@ -520,6 +520,8 @@ pub struct ActionInstance {
 	pub settings: serde_json::Value,
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub close_app_on_hold: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub show_app_running: bool,
 	pub children: Option<Vec<ActionInstance>>,
 }
 

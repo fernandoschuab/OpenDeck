@@ -129,6 +129,7 @@ export async function renderImage(
 	active: boolean,
 	pressed: boolean,
 	rotation?: number,
+	appRunning = false,
 ) {
 	// Create canvas
 	let scale = 1;
@@ -255,6 +256,15 @@ export async function renderImage(
 	}
 
 	context.restore();
+	if (appRunning) {
+		context.beginPath();
+		context.arc(canvas.width - 18 * scale, 18 * scale, 8 * scale, 0, 2 * Math.PI);
+		context.lineWidth = 3 * scale;
+		context.strokeStyle = "#123224";
+		context.fillStyle = "#48e597";
+		context.fill();
+		context.stroke();
+	}
 
 	if (active && slotContext) {
 		const image = canvas.toDataURL("image/jpeg");

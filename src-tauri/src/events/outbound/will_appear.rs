@@ -12,6 +12,9 @@ struct AppearEvent {
 }
 
 pub async fn will_appear(instance: &ActionInstance) -> Result<(), anyhow::Error> {
+	if let Some(target) = crate::app_presence::target(instance) {
+		crate::app_presence::set_target(&instance.context, Some(target));
+	}
 	if instance.action.plugin == "opendeck" {
 		if let Some(children) = &instance.children {
 			for child in children {
@@ -41,6 +44,7 @@ pub async fn will_appear(instance: &ActionInstance) -> Result<(), anyhow::Error>
 pub async fn will_disappear(instance: &ActionInstance, clear_on_device: bool) -> Result<(), anyhow::Error> {
 	if crate::app_launcher::supports(instance) {
 		super::keypad::cancel_app_hold(&instance.context);
+		crate::app_presence::set_target(&instance.context, None);
 	}
 	if instance.action.plugin == "opendeck" {
 		if let Some(children) = &instance.children {

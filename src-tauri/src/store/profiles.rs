@@ -664,6 +664,7 @@ mod tests {
 			current_state: 0,
 			settings: serde_json::json!({}),
 			close_app_on_hold: false,
+			show_app_running: false,
 			children: None,
 		};
 		let mut parent = ActionInstance {
@@ -681,6 +682,7 @@ mod tests {
 			current_state: 0,
 			settings: serde_json::json!({}),
 			close_app_on_hold: false,
+			show_app_running: false,
 			children: Some(vec![child]),
 		};
 		update_instance_page_paths(&mut parent, 1, std::path::Path::new("/tmp/images"));

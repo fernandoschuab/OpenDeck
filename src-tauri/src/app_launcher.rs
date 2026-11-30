@@ -9,7 +9,14 @@ pub fn supports(instance: &ActionInstance) -> bool {
 }
 
 pub fn hold_target(instance: &ActionInstance) -> Option<&str> {
-	if !instance.close_app_on_hold || !supports(instance) {
+	if !instance.close_app_on_hold {
+		return None;
+	}
+	desktop_target(instance)
+}
+
+pub fn desktop_target(instance: &ActionInstance) -> Option<&str> {
+	if !supports(instance) {
 		return None;
 	}
 	let target = instance.settings.get("app")?.as_str()?;
@@ -17,19 +24,22 @@ pub fn hold_target(instance: &ActionInstance) -> Option<&str> {
 	(path.is_absolute() && path.extension().is_some_and(|extension| extension == "desktop")).then_some(target)
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) use linux::desktop_entry_value;
+
 #[tauri::command]
 pub async fn can_close_app_windows() -> bool {
 	#[cfg(target_os = "linux")]
 	{
-		tokio::time::timeout(std::time::Duration::from_secs(2), window_calls::available()).await.unwrap_or(false)
+		tokio::time::timeout(std::time::Duration::from_secs(2), linux::window_calls_available()).await.unwrap_or(false)
 	}
 	#[cfg(not(target_os = "linux"))]
 	false
 }
 
-pub async fn close_windows(desktop_entry: &str) -> anyhow::Result<()> {
+pub async fn close_app(desktop_entry: &str) -> anyhow::Result<()> {
 	#[cfg(target_os = "linux")]
-	return tokio::time::timeout(std::time::Duration::from_secs(5), window_calls::close(desktop_entry)).await?;
+	return tokio::time::timeout(std::time::Duration::from_secs(5), linux::close(desktop_entry)).await?;
 
 	#[cfg(not(target_os = "linux"))]
 	{
@@ -39,11 +49,14 @@ pub async fn close_windows(desktop_entry: &str) -> anyhow::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-mod window_calls {
+mod linux {
+	use std::collections::HashMap;
 	use std::path::Path;
 
 	use anyhow::{Context, Result};
 	use serde::Deserialize;
+	use zbus::fdo::{DBusProxy, Error};
+	use zbus::zvariant::Value;
 	use zbus::{Connection, Proxy};
 
 	const SERVICE: &str = "org.gnome.Shell";
@@ -56,7 +69,7 @@ mod window_calls {
 		wm_class: Option<String>,
 	}
 
-	pub async fn available() -> bool {
+	pub async fn window_calls_available() -> bool {
 		let Ok(connection) = Connection::session().await else { return false };
 		let Ok(proxy) = Proxy::new(&connection, SERVICE, PATH, "org.freedesktop.DBus.Introspectable").await else {
 			return false;
@@ -81,16 +94,37 @@ mod window_calls {
 		})
 	}
 
-	fn startup_window_class(entry: &str) -> Option<&str> {
+	pub(crate) fn desktop_entry_value<'a>(entry: &'a str, key: &str) -> Option<&'a str> {
 		entry
 			.lines()
 			.map(str::trim)
 			.skip_while(|line| *line != "[Desktop Entry]")
 			.skip(1)
 			.take_while(|line| !line.starts_with('['))
-			.find_map(|line| line.strip_prefix("StartupWMClass="))
+			.filter_map(|line| line.split_once('='))
+			.find_map(|(name, value)| (name.trim() == key).then_some(value))
 			.map(str::trim)
 			.filter(|class| !class.is_empty())
+	}
+
+	fn supports_native_quit(entry: &str) -> bool {
+		desktop_entry_value(entry, "DBusActivatable") == Some("true") && desktop_entry_value(entry, "Actions").is_some_and(|actions| actions.split(';').any(|action| action.trim() == "quit"))
+	}
+
+	async fn activate_quit(connection: &Connection, app_id: &str) -> Result<()> {
+		let bus = DBusProxy::new(connection).await?;
+		// Address the running instance so a hold cannot start the application.
+		let owner = match bus.get_name_owner(app_id.try_into()?).await {
+			Ok(owner) => owner,
+			Err(Error::NameHasNoOwner(_)) => return Ok(()),
+			Err(error) => return Err(error.into()),
+		};
+		let object = format!("/{}", app_id.replace('.', "/").replace('-', "_"));
+		let app = Proxy::new(connection, owner.as_str(), object.as_str(), "org.freedesktop.Application").await?;
+		let parameters: Vec<Value<'_>> = Vec::new();
+		let platform_data: HashMap<&str, Value<'_>> = HashMap::new();
+		app.call::<_, _, ()>("ActivateAction", &("quit", parameters, platform_data)).await?;
+		Ok(())
 	}
 
 	impl Window {
@@ -104,9 +138,11 @@ mod window_calls {
 	pub async fn close(desktop_entry: &str) -> Result<()> {
 		let desktop_id = Path::new(desktop_entry).file_stem().and_then(|name| name.to_str()).context("Invalid desktop entry")?;
 		let entry = tokio::fs::read_to_string(desktop_entry).await?;
-		let startup_class = startup_window_class(&entry);
-
 		let connection = Connection::session().await?;
+		if supports_native_quit(&entry) {
+			return activate_quit(&connection, desktop_id).await;
+		}
+		let startup_class = desktop_entry_value(&entry, "StartupWMClass");
 		let proxy = Proxy::new(&connection, SERVICE, PATH, INTERFACE).await?;
 		let list: String = proxy.call("List", &()).await.context("Window Calls is unavailable")?;
 		let windows: Vec<Window> = serde_json::from_str(&list)?;
@@ -121,6 +157,15 @@ mod window_calls {
 		use super::*;
 
 		#[test]
+		fn native_quit_requires_an_advertised_dbus_action() {
+			assert!(supports_native_quit("[Desktop Entry]\nDBusActivatable=true\nActions=open;quit;\n[Desktop Action quit]\n"));
+			assert!(!supports_native_quit("[Desktop Entry]\nDBusActivatable=false\nActions=quit;\n"));
+			assert!(!supports_native_quit(
+				"[Desktop Entry]\nDBusActivatable=true\nActions=quit-all;\n[Desktop Action quit]\nActions=quit;\n"
+			));
+		}
+
+		#[test]
 		fn recognizes_window_calls_in_dbus_introspection_xml() {
 			let xml = r#"<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
 <node><interface name="org.gnome.Shell.Extensions.Windows"><method name="List"/><method name="Close"/></interface></node>"#;
@@ -131,7 +176,7 @@ mod window_calls {
 		#[test]
 		fn matches_only_the_desktop_id_or_main_group_startup_class() {
 			let entry = "[Desktop Entry]\nStartupWMClass=ZedEditor\n[Desktop Action New]\nStartupWMClass=OtherApp\n";
-			let class = startup_window_class(entry);
+			let class = desktop_entry_value(entry, "StartupWMClass");
 			let windows = ["dev.zed.Zed", "zededitor", "dev.zed.Zed-Preview", "OtherApp"];
 			let matches = windows.map(|name| {
 				Window {

@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use active_win_pos_rs::get_active_window;
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
+#[cfg(target_os = "linux")]
+use sysinfo::UpdateKind;
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tauri::{Emitter, Manager};
 use tokio::sync::RwLock;
 
@@ -67,12 +69,27 @@ pub fn init_application_watcher() {
 	});
 
 	tokio::spawn(async move {
-		let mut system = System::new_with_specifics(RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing().without_tasks()));
+		let mut system = System::new();
 
 		loop {
-			if !APPLICATION_PLUGINS.read().await.is_empty() {
-				system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().without_tasks());
-
+			let watch_plugins = !APPLICATION_PLUGINS.read().await.is_empty();
+			let refresh = ProcessRefreshKind::nothing().without_tasks();
+			#[cfg(target_os = "linux")]
+			let (watch_indicators, refresh) = if crate::app_presence::watches_processes() {
+				(true, refresh.with_exe(UpdateKind::OnlyIfNotSet).with_environ(UpdateKind::OnlyIfNotSet))
+			} else {
+				(false, refresh)
+			};
+			#[cfg(not(target_os = "linux"))]
+			let watch_indicators = false;
+			if watch_plugins || watch_indicators {
+				system.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh);
+			}
+			#[cfg(target_os = "linux")]
+			if watch_indicators {
+				crate::app_presence::refresh_processes(&system);
+			}
+			if watch_plugins {
 				for (application, processes) in APPLICATION_PROCESSES.write().await.iter_mut() {
 					let mut alive_processes = Vec::with_capacity(processes.len());
 					for pid in processes.iter() {

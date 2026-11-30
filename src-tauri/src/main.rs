@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app_launcher;
+mod app_presence;
 mod application_watcher;
 mod device_sleep;
 mod elgato;
@@ -92,6 +93,8 @@ async fn main() {
 			frontend::icon_library::import_icon_files,
 			frontend::instances::set_instance_settings,
 			frontend::instances::set_close_app_on_hold,
+			frontend::instances::set_show_app_running,
+			app_presence::get_running_app_keys,
 			app_launcher::can_close_app_windows,
 			frontend::instances::set_child_delay,
 			frontend::instances::update_image,
@@ -232,6 +235,7 @@ If you have already donated, thank you so much for your support!"#,
 
 			plugins::initialise_plugins();
 			application_watcher::init_application_watcher();
+			app_presence::start();
 			device_sleep::init_device_sleep();
 			power_events::init_power_events();
 

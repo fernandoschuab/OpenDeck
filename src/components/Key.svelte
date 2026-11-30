@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { ActionInstance } from "$lib/ActionInstance";
 	import type { ActionState } from "$lib/ActionState";
+	import { appIsRunning } from "$lib/appPresence";
 	import { type Context, formatActionContext } from "$lib/Context";
 	import { FOLDER_ACTION } from "$lib/Profile";
 	import type { CopiedItem } from "$lib/propertyInspector";
@@ -46,6 +47,8 @@
 	let pressed: boolean = false;
 
 	let state: ActionState | undefined;
+	$: applicationContext = slot?.show_app_running ? slot.context : undefined;
+	$: running = appIsRunning(applicationContext);
 	$: baseState = slot?.states[slot.current_state];
 	$: state = folderBack
 		? {
@@ -207,7 +210,8 @@
 			const unlock = await lock.lock();
 			try {
 				const fallback = sl?.action.states[sl.current_state]?.image ?? sl?.action.icon ?? "opendeck/folder-back.svg";
-				if (state && canvas?.isConnected) await renderImage(canvas, context, state, fallback, showOk, showAlert, true, active, pressed, $settings?.rotation);
+				if (state && canvas?.isConnected)
+					await renderImage(canvas, context, state, fallback, showOk, showAlert, true, active, pressed, $settings?.rotation, $running);
 			} finally {
 				unlock();
 			}
@@ -233,7 +237,8 @@
 			(slot
 				? ": " +
 					(slot.action.uuid === FOLDER_ACTION ? $t("folders.folder") : slot.action.name) +
-					(state?.show && (state?.text_override || state?.text) ? " - " + (state.text_override || state.text) : "")
+					(state?.show && (state?.text_override || state?.text) ? " - " + (state.text_override || state.text) : "") +
+					($running ? " · " + $t("launch_app.running") : "")
 				: "");
 </script>
 

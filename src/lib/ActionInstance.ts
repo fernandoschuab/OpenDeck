@@ -8,5 +8,6 @@ export type ActionInstance = {
 	current_state: number;
 	settings: any;
 	close_app_on_hold?: boolean;
+	show_app_running?: boolean;
 	children: ActionInstance[] | null;
 };

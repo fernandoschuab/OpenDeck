@@ -44,8 +44,8 @@ fn show_alert(context: ActionContext) {
 }
 
 async fn request_app_close(context: ActionContext, desktop_entry: String) {
-	if let Err(error) = crate::app_launcher::close_windows(&desktop_entry).await {
-		log::warn!("Failed to close app windows: {error:#}");
+	if let Err(error) = crate::app_launcher::close_app(&desktop_entry).await {
+		log::warn!("Failed to close app: {error:#}");
 		show_alert(context);
 	}
 }

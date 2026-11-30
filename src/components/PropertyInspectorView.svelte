@@ -4,7 +4,7 @@
 	import { FOLDER_ACTION, pagesIn, type Profile } from "$lib/Profile";
 
 	import FolderInspector from "./FolderInspector.svelte";
-	import LaunchAppHoldSetting from "./LaunchAppHoldSetting.svelte";
+	import LaunchAppSettings from "./LaunchAppSettings.svelte";
 	import SwitchProfileInspector from "./SwitchProfileInspector.svelte";
 	import { parseActionContext } from "$lib/Context";
 	import { t } from "$lib/i18n";
@@ -203,8 +203,8 @@
 		profile = profile;
 	}
 
-	function applyLaunchAppHoldSetting(instance: ActionInstance, enabled: boolean) {
-		instance.close_app_on_hold = enabled;
+	function applyLaunchAppSetting(instance: ActionInstance, option: "close_app_on_hold" | "show_app_running", enabled: boolean) {
+		instance[option] = enabled;
 		profile = profile;
 	}
 
@@ -306,7 +306,7 @@
 	{#if inspectedLaunchApp}
 		{@const launcher = inspectedLaunchApp}
 		{#key launcher.context}
-			<LaunchAppHoldSetting instance={launcher} onSettings={(enabled) => applyLaunchAppHoldSetting(launcher, enabled)} />
+			<LaunchAppSettings instance={launcher} onSettings={(option, enabled) => applyLaunchAppSetting(launcher, option, enabled)} />
 		{/key}
 	{/if}
 </div>

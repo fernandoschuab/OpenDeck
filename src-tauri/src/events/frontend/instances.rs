@@ -9,7 +9,7 @@ use crate::store::profiles::{LocksMut, acquire_locks, acquire_locks_mut, active_
 use tauri::{AppHandle, Emitter, Manager, command};
 use tokio::fs::remove_dir_all;
 
-fn is_active_context(context: &Context, locks: &mut LocksMut<'_>) -> bool {
+pub(crate) fn is_active_context(context: &Context, locks: &mut LocksMut<'_>) -> bool {
 	active_page(&context.device, &locks.profile_stores, &mut locks.device_stores).is_ok_and(|(profile, address)| profile.id == context.profile && address == context.address())
 }
 
@@ -44,6 +44,7 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 			current_state: 0,
 			settings: serde_json::Value::Object(serde_json::Map::new()),
 			close_app_on_hold: false,
+			show_app_running: false,
 			children: None,
 		};
 		children.push(instance.clone());
@@ -73,6 +74,7 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 			current_state: 0,
 			settings: serde_json::Value::Object(serde_json::Map::new()),
 			close_app_on_hold: false,
+			show_app_running: false,
 			children: if matches!(action.uuid.as_str(), "opendeck.multiaction" | "opendeck.toggleaction") {
 				Some(vec![])
 			} else {
@@ -455,17 +457,35 @@ pub async fn set_instance_settings(context: ActionContext, settings: serde_json:
 
 #[command]
 pub async fn set_close_app_on_hold(context: ActionContext, enabled: bool) -> Result<(), Error> {
+	set_launcher_flag(context, enabled, |instance| &mut instance.close_app_on_hold).await
+}
+
+#[command]
+pub async fn set_show_app_running(context: ActionContext, enabled: bool) -> Result<(), Error> {
+	set_launcher_flag(context, enabled, |instance| &mut instance.show_app_running).await
+}
+
+async fn set_launcher_flag(context: ActionContext, enabled: bool, flag: fn(&mut ActionInstance) -> &mut bool) -> Result<(), Error> {
 	let mut locks = acquire_locks_mut().await;
 	let instance = get_instance_mut(&context, &mut locks)
 		.await?
 		.filter(|instance| crate::app_launcher::supports(instance))
-		.ok_or_else(|| anyhow::anyhow!("This key does not support closing an app on hold"))?;
-	let previous = std::mem::replace(&mut instance.close_app_on_hold, enabled);
+		.ok_or_else(|| anyhow::anyhow!("This key does not support launcher options"))?;
+	let previously_showed_indicator = instance.show_app_running;
+	let previous = std::mem::replace(flag(instance), enabled);
+	let indicator_changed = previously_showed_indicator != instance.show_app_running;
+	let target = crate::app_presence::target(instance).map(str::to_owned);
 	if let Err(error) = save_profile_now(&context.device, &mut locks).await {
 		if let Ok(Some(instance)) = get_instance_mut(&context, &mut locks).await {
-			instance.close_app_on_hold = previous;
+			*flag(instance) = previous;
 		}
 		return Err(error.into());
+	}
+	if is_active_context(&(&context).into(), &mut locks) {
+		crate::app_presence::set_target(&context, target.as_deref());
+		if indicator_changed && let Some(app) = crate::APP_HANDLE.get() {
+			let _ = update_state(app, context, &mut locks).await;
+		}
 	}
 	Ok(())
 }

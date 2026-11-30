@@ -18,7 +18,13 @@ pub async fn set_settings(event: super::ContextAndPayloadEvent<serde_json::Value
 
 	if let Some(instance) = get_instance_mut(&event.context, &mut locks).await? {
 		instance.settings = event.payload;
-		outbound::did_receive_settings(instance, !from_property_inspector).await?;
+		let watch_app = instance.show_app_running && crate::app_launcher::supports(instance);
+		let target = crate::app_presence::target(instance).map(str::to_owned);
+		let result = outbound::did_receive_settings(instance, !from_property_inspector).await;
+		if watch_app && crate::events::frontend::instances::is_active_context(&(&event.context).into(), &mut locks) {
+			crate::app_presence::set_target(&event.context, target.as_deref());
+		}
+		result?;
 		mark_profile_stale(&event.context.device, &mut locks).await?;
 	}
 

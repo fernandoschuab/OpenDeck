@@ -94,6 +94,8 @@ pub struct DiskActionInstance {
 	pub settings: serde_json::Value,
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub close_app_on_hold: bool,
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub show_app_running: bool,
 	pub children: Option<Vec<DiskActionInstance>>,
 }
 
@@ -170,6 +172,7 @@ impl DiskActionInstance {
 			current_state: value.current_state,
 			settings: value.settings,
 			close_app_on_hold: value.close_app_on_hold,
+			show_app_running: value.show_app_running,
 			children: value.children.map(|c| c.into_iter().map(|v| Self::from_instance(v, config_dir)).collect()),
 		}
 	}
@@ -233,6 +236,7 @@ impl DiskActionInstance {
 			current_state: self.current_state,
 			settings: self.settings,
 			close_app_on_hold: self.close_app_on_hold,
+			show_app_running: self.show_app_running,
 			children: self.children.map(|c| c.into_iter().map(|v| v.into_action_instance(path, config_dir)).collect()),
 		}
 	}
