@@ -69,8 +69,8 @@
 				stroke_size: 2,
 				underline: false,
 			}
-		: baseState && slot?.action.uuid === FOLDER_ACTION && folderName && !baseState.text_override
-			? { ...baseState, text: folderName, show: true, alignment: "bottom" }
+		: baseState?.show && slot?.action.uuid === FOLDER_ACTION && folderName && !(baseState.text_override || baseState.text)
+			? { ...baseState, text: folderName, alignment: "bottom" }
 			: baseState;
 
 	onMount(() => {
