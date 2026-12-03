@@ -19,7 +19,7 @@ body {
 	margin: 0;
 }
 main {
-	max-width: 48rem;
+	max-width: 76rem;
 	padding: 0 0.85rem 1rem;
 }
 
@@ -133,9 +133,13 @@ fieldset {
 #steps {
 	list-style: none;
 	margin: 0.65rem 0 0;
-	padding: 0;
-	display: grid;
-	gap: 0.4rem;
+	padding: 0.22rem 0.22rem 0.5rem;
+	display: flex;
+	gap: 1.35rem;
+	overflow-x: auto;
+	overscroll-behavior-inline: contain;
+	scrollbar-width: thin;
+	scrollbar-color: #777 #292929;
 }
 #steps:empty {
 	margin: 0;
@@ -149,38 +153,66 @@ fieldset {
 	max-width: 100%;
 }
 .step {
-	background: #303030;
-	border: 1px solid #545454;
-	border-radius: 0.5rem;
-}
-.step-header {
+	position: relative;
+	flex: 0 0 clamp(10.5rem, calc((100% - 2.7rem) / 3), 21rem);
 	min-width: 0;
-	padding: 0.2rem;
-	justify-content: space-between;
+}
+.step:not(:last-child)::after {
+	content: "";
+	position: absolute;
+	inset-inline-start: calc(100% + 0.42rem);
+	top: 50%;
+	width: 0.43rem;
+	height: 0.43rem;
+	border-top: 1px solid #aaa;
+	border-right: 1px solid #aaa;
+	transform: translateY(-50%) rotate(45deg);
+	pointer-events: none;
 }
 .step-toggle {
-	display: flex;
-	align-items: center;
-	gap: 0.5rem;
-	flex: 1;
-	min-width: 0;
+	display: grid;
+	gap: 0.25rem;
+	align-content: start;
+	width: 100%;
+	height: 100%;
+	min-height: 4.55rem;
+	padding: 0.6rem 0.7rem;
 	text-align: start;
-	border-color: transparent;
-	background: transparent;
-	scroll-margin-top: 7rem;
+	background: #303030;
+	border: 1px solid #5d5d5d;
+	border-radius: 0.5rem;
+}
+.step-toggle[aria-pressed="true"] {
+	background: #34434f;
+	border-color: #9bc8ff;
+}
+.step-toggle[aria-pressed="true"]:enabled:hover {
+	background: #3c4d5c;
 }
 .step-toggle .type {
 	font-weight: 650;
-	flex: none;
 }
 .step-toggle .summary {
-	color: #c8c8c8;
+	color: #d3d8de;
 	overflow: hidden;
 	white-space: nowrap;
 	text-overflow: ellipsis;
+	min-height: 1.45em;
 }
-.step-toggle .chevron {
-	color: #bbd7f6;
+#step-editor {
+	margin-top: 0.45rem;
+	border: 1px solid #545454;
+	border-radius: 0.5rem;
+	background: #303030;
+}
+.step-header {
+	padding: 0.32rem 0.65rem;
+	justify-content: space-between;
+}
+.step-header h2 {
+	margin: 0;
+	font-size: 1rem;
+	font-weight: 650;
 }
 .step-actions {
 	flex: none;
@@ -196,8 +228,8 @@ fieldset {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	align-items: start;
-	gap: 0.55rem;
-	padding: 0.6rem;
+	gap: 0.6rem 1rem;
+	padding: 0.65rem;
 	border-top: 1px solid #505050;
 }
 .step-fields label:not(.modifier),
@@ -213,24 +245,49 @@ fieldset {
 	width: 100%;
 	min-width: 0;
 }
-.step-fields .wide,
-.step-fields .modifiers {
+.step-fields .wide {
 	grid-column: 1/-1;
+}
+.key-fields {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.55rem;
+	min-width: 0;
+}
+.key-fields > * {
+	flex: 1 1 9rem;
+	min-width: 0;
 }
 .modifiers legend {
 	margin-bottom: 0.25rem;
 }
 .modifiers .modifier {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.25rem;
-	margin-right: 0.75rem;
+	display: inline-block;
+	position: relative;
+	margin: 0 0.3rem 0.25rem 0;
 }
-.modifiers input {
-	width: auto;
-	min-height: 1.4rem;
+.modifier input {
+	position: absolute;
+	inset: 0;
 	margin: 0;
-	accent-color: #9bc8ff;
+	opacity: 0;
+	cursor: pointer;
+}
+.modifier span {
+	display: block;
+	padding: 0.32rem 0.5rem;
+	min-height: 2rem;
+	border: 1px solid #777;
+	border-radius: 0.35rem;
+}
+.modifier input:checked + span {
+	background: #a5cdff;
+	border-color: #a5cdff;
+	color: #101d2c;
+}
+.modifier input:focus-visible + span {
+	outline: 2px solid #9bc8ff;
+	outline-offset: 2px;
 }
 .code-label {
 	margin: 0.65rem 0 0.25rem;
@@ -261,15 +318,8 @@ a {
 	color: #a5cdff;
 }
 
-@media (max-width: 380px) {
+@media (max-width: 460px) {
 	.step-fields {
 		grid-template-columns: minmax(0, 1fr);
-	}
-	.step-toggle {
-		flex-wrap: wrap;
-		gap: 0.15rem 0.35rem;
-	}
-	.step-toggle .summary {
-		flex-basis: 100%;
 	}
 }

@@ -68,8 +68,8 @@ const labels = {
 	Rel: ["Relative", "Relativas"],
 	Vertical: ["Vertical", "Vertical"],
 	Horizontal: ["Horizontal", "Horizontal"],
-	moveUp: ["Move action up", "Mover ação para cima"],
-	moveDown: ["Move action down", "Mover ação para baixo"],
+	moveEarlier: ["Move action earlier", "Antecipar ação"],
+	moveLater: ["Move action later", "Mover ação para depois"],
 	duplicate: ["Duplicate action", "Duplicar ação"],
 	remove: ["Remove action", "Remover ação"],
 	connecting: ["Connecting to Starter Pack…", "Conectando ao Starter Pack…"],
@@ -170,6 +170,7 @@ const editor = get("editor");
 const trigger = get("trigger");
 const source = get("source");
 const steps = get("steps");
+const stepEditor = get("step-editor");
 const add = get("add");
 const apply = get("apply");
 const restore = get("restore");
@@ -299,7 +300,7 @@ async function work(operation) {
 }
 
 function block(type, values) {
-	return { type, values, expanded: false };
+	return { type, values };
 }
 
 function keyValueLabel(value) {
@@ -476,18 +477,64 @@ function summaryOf(block) {
 		return [...values[0], values[1]].map(keyValueLabel).join(" + ");
 	}
 	if (type === "Key") return keyValueLabel(values[0]) + " · " + text(values[1]);
+	if (type === "Button" && values[1] === "Click") {
+		const click = {
+			Left: ["Left click", "Clique esquerdo"],
+			Middle: ["Middle click", "Clique central"],
+			Right: ["Right click", "Clique direito"],
+		}[values[0]];
+		if (click) return click[language];
+	}
 	return values.map((value) => (typeof value === "string" ? text(value) : (value ?? "…"))).join(" · ");
 }
 
 function renderBlocks(focusIndex) {
 	const sequence = current();
 	const blocks = sequence?.blocks ?? [];
-	steps.replaceChildren(...blocks.map((step, index) => renderStep(sequence, step, index)));
-	if (focusIndex !== undefined) {
-		(steps.children[focusIndex]?.querySelector(".step-toggle") ?? add).focus();
-	}
+	if (sequence) sequence.selectedStep = Math.max(0, Math.min(focusIndex ?? sequence.selectedStep ?? 0, blocks.length - 1));
+	steps.replaceChildren(...blocks.map((step, index) => renderCard(sequence, step, index)));
+	renderSelectedStep(sequence);
 	renderControls();
+	if (blocks.length) revealCard(sequence.selectedStep, focusIndex !== undefined);
+	else if (focusIndex !== undefined) add.focus();
 }
+
+function revealCard(index, focus) {
+	const card = steps.children[index];
+	if (focus) card.firstElementChild.focus({ preventScroll: true });
+	const visible = steps.getBoundingClientRect();
+	const bounds = card.getBoundingClientRect();
+	const left = bounds.left - (visible.left + 4);
+	const right = bounds.right - (visible.right - 4);
+	if (left < 0) steps.scrollLeft += left;
+	else if (right > 0) steps.scrollLeft += right;
+}
+
+function selectStep(sequence, index, focus = false) {
+	if (sequence.selectedStep !== index) {
+		const previous = steps.children[sequence.selectedStep]?.firstElementChild;
+		if (previous) {
+			previous.setAttribute("aria-pressed", "false");
+			previous.tabIndex = -1;
+		}
+		sequence.selectedStep = index;
+		const selected = steps.children[index].firstElementChild;
+		selected.setAttribute("aria-pressed", "true");
+		selected.tabIndex = 0;
+		renderSelectedStep(sequence);
+	}
+	revealCard(index, focus);
+}
+
+steps.addEventListener("keydown", (event) => {
+	if (!event.target.closest(".step-toggle") || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+	event.preventDefault();
+	const sequence = current();
+	const last = sequence.blocks.length - 1;
+	const offset = event.key === "ArrowLeft" ? -1 : 1;
+	const index = event.key === "Home" ? 0 : event.key === "End" ? last : Math.max(0, Math.min(last, sequence.selectedStep + offset));
+	selectStep(sequence, index, true);
+});
 
 function markEdited(sequence) {
 	sequence.blocksDirty = true;
@@ -496,27 +543,30 @@ function markEdited(sequence) {
 	renderFeedback();
 }
 
-function renderStep(sequence, step, index) {
+function renderCard(sequence, step, index) {
 	const row = element("li", undefined, "step");
-	const header = element("div", undefined, "step-header");
 	const toggle = element("button", undefined, "step-toggle");
 	toggle.type = "button";
-	const chevron = element("span", step.expanded ? "▾" : "▸", "chevron");
-	chevron.setAttribute("aria-hidden", "true");
-	const summary = element("span", summaryOf(step), "summary");
-	toggle.append(chevron, element("span", text(step.type), "type"), summary);
+	toggle.tabIndex = sequence.selectedStep === index ? 0 : -1;
+	toggle.setAttribute("aria-pressed", String(sequence.selectedStep === index));
+	toggle.setAttribute("aria-controls", stepEditor.id);
+	toggle.append(element("span", text(step.type), "type"), element("span", summaryOf(step), "summary"));
+	toggle.addEventListener("click", () => selectStep(sequence, index, true));
+	row.append(toggle);
+	return row;
+}
+
+function renderSelectedStep(sequence) {
+	const index = sequence?.selectedStep;
+	const blocks = sequence?.blocks;
+	const step = blocks?.[index];
+	stepEditor.replaceChildren();
+	stepEditor.hidden = !step;
+	if (!step) return;
+	const header = element("header", undefined, "step-header");
+	const title = element("h2", text(step.type));
+	title.id = "step-title";
 	const fields = element("div", undefined, "step-fields");
-	fields.id = "fields-" + index;
-	fields.hidden = !step.expanded;
-	toggle.setAttribute("aria-controls", fields.id);
-	toggle.setAttribute("aria-expanded", String(step.expanded));
-	toggle.addEventListener("click", () => {
-		step.expanded = !step.expanded;
-		fields.hidden = !step.expanded;
-		chevron.textContent = step.expanded ? "▾" : "▸";
-		toggle.setAttribute("aria-expanded", String(step.expanded));
-	});
-	const blocks = sequence.blocks;
 	const move = (offset) => {
 		blocks.splice(index + offset, 0, ...blocks.splice(index, 1));
 		markEdited(sequence);
@@ -524,8 +574,8 @@ function renderStep(sequence, step, index) {
 	};
 	const actions = element("div", undefined, "step-actions");
 	actions.append(
-		actionButton("↑", "moveUp", () => move(-1), index === 0),
-		actionButton("↓", "moveDown", () => move(1), index === blocks.length - 1),
+		actionButton("←", "moveEarlier", () => move(-1), index === 0),
+		actionButton("→", "moveLater", () => move(1), index === blocks.length - 1),
 		actionButton("⧉", "duplicate", () => {
 			blocks.splice(index + 1, 0, clone(step));
 			markEdited(sequence);
@@ -537,8 +587,9 @@ function renderStep(sequence, step, index) {
 			renderBlocks(Math.min(index, blocks.length - 1));
 		}),
 	);
-	header.append(toggle, actions);
-	row.append(header, fields);
+	header.append(title, actions);
+	stepEditor.append(header, fields);
+	const summary = steps.children[index].querySelector(".summary");
 	definitions[step.type].fields.forEach(([name, kind], fieldIndex) => {
 		const value = step.values[fieldIndex];
 		const change = (next) => {
@@ -547,7 +598,9 @@ function renderStep(sequence, step, index) {
 			markEdited(sequence);
 		};
 		if (kind === "key") {
-			keyFields(fields, name, value, change);
+			const controls = element("div", undefined, "key-fields");
+			keyFields(controls, name, value, change);
+			fields.append(controls);
 		} else if (kind === "modifiers") {
 			const group = element("fieldset", undefined, "modifiers");
 			group.append(element("legend", text(name)));
@@ -575,7 +628,6 @@ function renderStep(sequence, step, index) {
 			fields.append(labeled(name, control));
 		}
 	});
-	return row;
 }
 
 async function openTab(index) {
@@ -641,7 +693,6 @@ add.addEventListener("change", () => {
 	add.value = "";
 	const sequence = current();
 	const added = block(type, clone(definitions[type].defaults));
-	added.expanded = true;
 	sequence.blocks.push(added);
 	markEdited(sequence);
 	renderBlocks(sequence.blocks.length - 1);
