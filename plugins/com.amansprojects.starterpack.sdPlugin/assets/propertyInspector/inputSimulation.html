@@ -4,6 +4,7 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<link rel="stylesheet" href="inputSimulation.css" />
+		<script src="inspectorSettings.js" defer></script>
 		<script src="inputSimulation.js" defer></script>
 	</head>
 	<body>
@@ -20,13 +21,13 @@
 					</label>
 					<div class="toolbar-actions">
 						<select id="add" aria-label="Add action" data-label="add" hidden></select>
-						<button id="apply" class="primary" type="button" data-text="apply" disabled>Apply</button>
 					</div>
 				</div>
 			</header>
 			<div class="feedback">
 				<p id="notice" role="status" hidden></p>
 				<p id="edit-error" role="alert" hidden></p>
+				<button id="retry-save" type="button" data-text="retrySave" hidden>Retry save</button>
 				<p id="runtime-error" role="alert" hidden></p>
 			</div>
 			<section id="blocks-panel" role="tabpanel" aria-labelledby="blocks-tab">

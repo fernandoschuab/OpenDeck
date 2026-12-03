@@ -103,15 +103,6 @@ button:hover:enabled {
 	color: #ddd;
 	flex-wrap: wrap;
 }
-.primary {
-	background: #a5cdff;
-	border-color: #a5cdff;
-	color: #101d2c;
-	font-weight: 650;
-}
-.primary:hover:enabled {
-	background: #c6e0ff;
-}
 .feedback p {
 	margin: 0.55rem 0;
 	overflow-wrap: anywhere;

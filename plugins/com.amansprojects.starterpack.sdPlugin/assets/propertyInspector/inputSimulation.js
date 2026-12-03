@@ -5,9 +5,10 @@ const labels = {
 	blocks: ["Blocks", "Blocos"],
 	code: ["Code", "Código"],
 	trigger: ["Trigger", "Gatilho"],
-	apply: ["Apply", "Aplicar"],
-	applied: ["Sequence applied.", "Sequência aplicada."],
-	pending: ["Unapplied changes", "Alterações pendentes"],
+	autosave: ["Automatic saving", "Salvamento automático"],
+	saving: ["Saving…", "Salvando…"],
+	saved: ["Saved", "Salvo"],
+	retrySave: ["Retry save", "Tentar salvar novamente"],
 	restore: ["Use last valid sequence", "Usar última sequência válida"],
 	empty: ["Add an action to start a sequence.", "Adicione uma ação para montar a sequência."],
 	add: ["+ Add action", "+ Adicionar ação"],
@@ -173,7 +174,7 @@ const source = get("source");
 const steps = get("steps");
 const stepEditor = get("step-editor");
 const add = get("add");
-const apply = get("apply");
+const retrySave = get("retry-save");
 const restore = get("restore");
 const tabs = [get("blocks-tab"), get("code-tab")];
 
@@ -187,13 +188,17 @@ for (const link of editor.querySelectorAll(".reference a")) {
 let language = 0;
 let activeTab = 0;
 let connected = false;
+let ready = false;
 let working = false;
 let keyNames = [];
 let settings;
 let sequences;
 let send;
+let settingsSync;
 let nextRequest = 0;
 const requests = new Map();
+const saveDelay = 350;
+let saveQueue = Promise.resolve();
 
 const text = (id) => labels[id]?.[language] ?? id;
 const current = () => sequences?.[trigger.value];
@@ -224,12 +229,12 @@ function isDirty(sequence) {
 
 function renderControls() {
 	const sequence = current();
-	trigger.disabled = !connected || working;
-	const locked = !connected || working || !sequence;
-	apply.disabled = locked || Boolean(sequence?.invalid) || !isDirty(sequence);
+	const locked = !connected || !ready || working || !sequence;
+	trigger.disabled = locked;
+	retrySave.hidden = !connected || (!sequence?.retrySave && (ready || working));
 	source.disabled = locked;
 	get("block-controls").disabled = locked || !sequence?.blocks || Boolean(sequence.invalid);
-	for (const tab of tabs) tab.disabled = !sequence || working;
+	for (const tab of tabs) tab.disabled = locked;
 	restore.hidden = !sequence?.invalid || sequence.parsed === null;
 	restore.disabled = locked;
 	get("block-workspace").hidden = !sequence?.blocks?.length;
@@ -247,7 +252,13 @@ function renderFeedback() {
 	show("edit-error", message);
 	show(
 		"notice",
-		!connected ? (connectionClosed ? text("disconnected") : text("connecting")) : sequence?.notice || (sequence && isDirty(sequence) ? text("pending") : ""),
+		!connected || (!ready && working)
+			? connectionClosed
+				? text("disconnected")
+				: text("connecting")
+			: message
+				? ""
+				: sequence?.notice || (sequence && isDirty(sequence) ? text("saving") : text("autosave")),
 	);
 	renderControls();
 }
@@ -296,6 +307,66 @@ async function work(operation) {
 		sequence.error = error.message;
 	} finally {
 		working = false;
+		renderFeedback();
+	}
+}
+
+function queueSave(sequence, delay = saveDelay) {
+	clearTimeout(sequence.saveTimer);
+	sequence.saveTimer = setTimeout(() => void autosave(sequence), delay);
+}
+
+function flushSave(sequence) {
+	if (!sequence) return;
+	clearTimeout(sequence.saveTimer);
+	void autosave(sequence);
+}
+
+async function autosave(sequence) {
+	const { revision } = sequence;
+	if (!connected || !ready || !isDirty(sequence) || sequence.savingRevision === revision || sequence.invalid) return;
+	sequence.savingRevision = revision;
+	sequence.retrySave = false;
+	const snapshot = { ...sequence };
+	try {
+		if (snapshot.blocksDirty) await writeCode(snapshot);
+		else await readCode(snapshot);
+		if (revision !== sequence.revision) return;
+		if (snapshot.invalid) {
+			sequence.invalid = snapshot.invalid;
+			return;
+		}
+		await (saveQueue = saveQueue
+			.catch(() => {})
+			.then(async () => {
+				if (revision !== sequence.revision) return;
+				if (snapshot.draft !== sequence.saved) {
+					const change = { [sequence.field]: snapshot.draft };
+					const payload = { ...settings, ...change };
+					const confirmation = settingsSync.write(payload, change);
+					settings = payload;
+					const confirmed = await confirmation;
+					sequence.saved = snapshot.draft;
+					settings = confirmed;
+				}
+				if (revision !== sequence.revision) {
+					if (isDirty(sequence)) queueSave(sequence, 0);
+					return;
+				}
+				sequence.blocks = snapshot.blocks;
+				sequence.draft = snapshot.draft;
+				sequence.parsed = snapshot.parsed;
+				sequence.blocksDirty = false;
+				sequence.error = "";
+				sequence.notice = text("saved");
+			}));
+	} catch (error) {
+		if (revision === sequence.revision) {
+			sequence.error = error.message;
+			sequence.retrySave = !(error instanceof PluginError);
+		}
+	} finally {
+		if (sequence.savingRevision === revision) sequence.savingRevision = undefined;
 		renderFeedback();
 	}
 }
@@ -393,7 +464,7 @@ async function writeCode(sequence) {
 		sequence.blocksDirty = false;
 	} catch (error) {
 		if (error instanceof PluginError) {
-			throw Error(text("invalidBlocks") + " " + error.message);
+			throw new PluginError(text("invalidBlocks") + " " + error.message);
 		}
 		throw error;
 	}
@@ -539,9 +610,16 @@ steps.addEventListener("keydown", (event) => {
 
 function markEdited(sequence) {
 	sequence.blocksDirty = true;
+	scheduleEdit(sequence);
+}
+
+function scheduleEdit(sequence) {
+	sequence.revision++;
 	sequence.notice = "";
 	sequence.error = "";
+	sequence.retrySave = false;
 	renderFeedback();
+	queueSave(sequence);
 }
 
 function renderCard(sequence, step, index) {
@@ -634,6 +712,7 @@ function renderSelectedStep(sequence) {
 
 async function openTab(index) {
 	if (index === activeTab) return;
+	flushSave(current());
 	await work(async (sequence) => {
 		if (index === 1) await writeCode(sequence);
 		else {
@@ -657,7 +736,10 @@ get("editor")
 		void openTab(index);
 	});
 
+let previousTrigger = "";
 trigger.addEventListener("change", () => {
+	flushSave(sequences[previousTrigger]);
+	previousTrigger = trigger.value;
 	const sequence = current();
 	source.value = sequence.draft;
 	renderBlocks();
@@ -684,9 +766,11 @@ source.addEventListener("input", () => {
 	const sequence = current();
 	sequence.draft = source.value;
 	sequence.invalid = "";
-	sequence.error = "";
-	sequence.notice = "";
-	renderFeedback();
+	scheduleEdit(sequence);
+});
+
+editor.addEventListener("focusout", (event) => {
+	if (event.target.matches("textarea, input")) flushSave(current());
 });
 
 add.addEventListener("change", () => {
@@ -706,24 +790,34 @@ restore.addEventListener("click", () => {
 	sequence.invalid = "";
 	source.value = sequence.draft;
 	renderBlocks(0);
-	renderFeedback();
+	scheduleEdit(sequence);
 });
 
-apply.addEventListener(
-	"click",
-	() =>
-		void work(async (sequence) => {
-			if (activeTab === 0) await writeCode(sequence);
-			else await readCode(sequence);
-			if (sequence.invalid) return;
-			source.value = sequence.draft;
-			const updated = { ...settings, [trigger.value]: sequence.draft };
-			send("setSettings", updated);
-			settings = updated;
-			sequence.saved = sequence.draft;
-			sequence.notice = text("applied");
-		}),
-);
+function loadSettings() {
+	void work(async (sequence) => {
+		settings = await settingsSync.read();
+		for (const item of Object.values(sequences)) {
+			const value = settings[item.field];
+			item.draft = item.saved = typeof value === "string" ? value : "";
+		}
+		source.value = sequence.draft;
+		const keys = request("keys").then(
+			(value) => {
+				keyNames = value;
+			},
+			() => {},
+		);
+		await readCode(sequence);
+		await keys;
+		ready = true;
+		renderBlocks();
+	});
+}
+
+retrySave.addEventListener("click", () => {
+	if (ready) flushSave(current());
+	else loadSettings();
+});
 
 let connectionClosed = false;
 
@@ -748,6 +842,8 @@ globalThis.connectElgatoStreamDeckSocket = function (inPort, inPropertyInspector
 			return [
 				name,
 				{
+					field: name,
+					revision: 0,
 					saved,
 					draft: saved,
 					parsed: null,
@@ -761,6 +857,7 @@ globalThis.connectElgatoStreamDeckSocket = function (inPort, inPropertyInspector
 		}),
 	);
 	trigger.replaceChildren(...fields.map((name) => option(name, text(encoder && name === "down" ? "dialDown" : encoder && name === "up" ? "dialUp" : name))));
+	previousTrigger = trigger.value;
 	add.replaceChildren(
 		option("", text("add")),
 		...["keyboard", "mouse", "diagnostics"].map((group) => {
@@ -784,23 +881,15 @@ globalThis.connectElgatoStreamDeckSocket = function (inPort, inPropertyInspector
 		}
 		websocket.send(JSON.stringify({ event, context: action.context, payload }));
 	};
+	settingsSync = globalThis.createInspectorSettings(send, action.context, text("timeout"));
 	websocket.onopen = () => {
 		websocket.send(JSON.stringify({ event: inRegisterEvent, uuid: inPropertyInspectorUUID }));
 		connected = true;
-		void work(async (sequence) => {
-			const keys = request("keys").then(
-				(value) => {
-					keyNames = value;
-				},
-				() => {},
-			);
-			await readCode(sequence);
-			await keys;
-			renderBlocks();
-		});
+		loadSettings();
 	};
 	websocket.onmessage = (event) => {
 		const message = JSON.parse(event.data);
+		if (settingsSync.receive(message)) return;
 		if (message.event !== "sendToPropertyInspector") return;
 		const payload = message.payload;
 		const reply = payload?.inputSimulationEditor;
@@ -818,6 +907,7 @@ globalThis.connectElgatoStreamDeckSocket = function (inPort, inPropertyInspector
 	websocket.onclose = () => {
 		connected = false;
 		connectionClosed = true;
+		settingsSync.close(Error(text("disconnected")));
 		for (const pending of requests.values()) {
 			clearTimeout(pending.timeout);
 			pending.reject(Error(text("disconnected")));

@@ -3,6 +3,8 @@
 	import { onMount, tick } from "svelte";
 	import { defaultIconColour } from "$lib/actionColours";
 	import { t } from "$lib/i18n";
+	import duotoneCategories from "$lib/phosphorDuotoneCategories.json";
+	import ClockCounterClockwise from "phosphor-svelte/lib/ClockCounterClockwise";
 	import DotsThree from "phosphor-svelte/lib/DotsThree";
 	import FolderSimple from "phosphor-svelte/lib/FolderSimple";
 	import ImageSquare from "phosphor-svelte/lib/ImageSquare";
@@ -14,7 +16,7 @@
 	type Icon = { id: string; name: string; svg: string };
 	type Collection = { id: string; name: string; icons: Icon[] };
 	type Library = { collections: Collection[] };
-	type SearchResult = { icon: Icon; collection: Collection; key: string; compact: string };
+	type SearchResult = { icon: Icon; collection: Collection; key: string; compact: string; categories: string[] };
 	type Rejection = { name: string; reason: string };
 	type ImportResult = { collectionId: string | null; imported: number; rejected: { index: number; reason: string }[] };
 	type EditForm = "create" | "rename_collection" | "rename_icon";
@@ -30,6 +32,8 @@
 	export let collectionId = "";
 
 	let collections: Collection[] = [];
+	let filter = "all";
+	let recentIds: string[] = [];
 	let iconId = "";
 	let query = "";
 	let error = "";
@@ -50,18 +54,43 @@
 	let fileInput: HTMLInputElement;
 
 	const previews = new Map<string, { svg: string; source: string }>();
+	const recentStorageKey = "opendeck.iconLibrary.recents";
+	const recentLimit = 32;
+	const categoryIds = [...Object.keys(duotoneCategories), "other"];
+	const categoriesByName = new Map<string, string[]>();
+	for (const [category, names] of Object.entries(duotoneCategories)) {
+		for (const name of names) {
+			const categories = categoriesByName.get(name);
+			if (categories) categories.push(category);
+			else categoriesByName.set(name, [category]);
+		}
+	}
+
 	$: collection = collections.find((item) => item.id === collectionId);
 	$: searchIndex = collections.flatMap((owner) =>
 		owner.icons.map((icon): SearchResult => {
 			const key = searchKey(icon.name);
-			return { icon, collection: owner, key, compact: key.replaceAll(" ", "") };
+			const name = icon.name.toLowerCase();
+			const categories = categoriesByName.get(name) ?? (name.endsWith("-duotone") ? ["other"] : []);
+			return { icon, collection: owner, key, compact: key.replaceAll(" ", ""), categories };
 		}),
 	);
+	$: collectionIcons = searchIndex.filter((entry) => entry.collection.id === collectionId);
+	$: categoryCounts = countCategories(collectionIcons);
+	$: entriesById = new Map(searchIndex.map((entry) => [entry.icon.id, entry]));
+	$: recentIcons = recentIds.flatMap((id) => entriesById.get(id) ?? []);
 	$: terms = searchKey(query).split(" ").filter(Boolean);
 	$: searching = terms.length > 0;
-	$: matches = searching
-		? searchIndex.filter((entry) => terms.every((term) => matchesTerm(entry, term)))
-		: searchIndex.filter((entry) => entry.collection.id === collectionId);
+	$: searchLabel = $t(filter === "all" ? "icon_library.search" : "icon_library.search_filter");
+	$: scope =
+		filter === "all"
+			? searching
+				? searchIndex
+				: collectionIcons
+			: filter === "recent"
+				? recentIcons
+				: collectionIcons.filter((entry) => entry.categories.includes(filter));
+	$: matches = searching ? scope.filter((entry) => terms.every((term) => matchesTerm(entry, term))) : scope;
 	$: visibleIcons = matches.slice(0, limit);
 	$: selection = matches.find((entry) => entry.icon.id === iconId);
 	$: selected = selection?.icon;
@@ -78,6 +107,40 @@
 
 	function matchesTerm(entry: SearchResult, term: string) {
 		return entry.key.includes(term) || (term.length > 1 && entry.compact.includes(term));
+	}
+
+	function countCategories(entries: SearchResult[]) {
+		const counts = new Map<string, number>();
+		for (const entry of entries) {
+			for (const category of entry.categories) counts.set(category, (counts.get(category) ?? 0) + 1);
+		}
+		return counts;
+	}
+
+	function readRecentIds(): string[] {
+		try {
+			const value: unknown = JSON.parse(localStorage.getItem(recentStorageKey) ?? "[]");
+			if (Array.isArray(value)) {
+				return [...new Set(value.filter((id): id is string => typeof id === "string"))].slice(0, recentLimit);
+			}
+		} catch {
+			// Keep the picker usable if storage is unavailable.
+		}
+		return [];
+	}
+
+	function recordRecent(id: string) {
+		recentIds = [...new Set([id, ...readRecentIds(), ...recentIds])].slice(0, recentLimit);
+		try {
+			localStorage.setItem(recentStorageKey, JSON.stringify(recentIds));
+		} catch {
+			// The current picker can still use its in-memory history.
+		}
+	}
+
+	function chooseFilter(value: string) {
+		filter = value;
+		search(query);
 	}
 
 	function search(value: string) {
@@ -148,6 +211,7 @@
 	}
 
 	onMount(() => {
+		recentIds = readRecentIds();
 		void loadLibrary();
 	});
 
@@ -182,6 +246,7 @@
 
 	function chooseCollection(id: string) {
 		collectionId = id;
+		filter = "all";
 		iconId = "";
 		search("");
 	}
@@ -361,10 +426,12 @@
 
 	async function apply() {
 		if (busy || !selected) return;
+		const icon = selected;
 		busy = true;
 		error = "";
 		try {
-			await onApply(sourceFor(selected));
+			await onApply(sourceFor(icon));
+			recordRecent(icon.id);
 		} catch (reason) {
 			console.error(reason);
 			error = $t("icon_library.apply_error");
@@ -506,7 +573,7 @@
 				</div>
 			{/if}
 			{#if searchIndex.length}
-				<div class="search-row" role="search" aria-label={$t("icon_library.search")}>
+				<div class="search-row" role="search" aria-label={searchLabel}>
 					<span class="search-icon" aria-hidden="true"><MagnifyingGlass size={18} /></span>
 					<input
 						bind:this={searchInput}
@@ -517,8 +584,8 @@
 						spellcheck="false"
 						on:input={(event) => search(event.currentTarget.value)}
 						on:keydown={searchKeys}
-						aria-label={$t("icon_library.search")}
-						placeholder={$t("icon_library.search")}
+						aria-label={searchLabel}
+						placeholder={searchLabel}
 					/>
 					{#if query}
 						<button
@@ -532,8 +599,27 @@
 						</button>
 					{/if}
 				</div>
+				<div class="category-filters" role="group" aria-label={$t("icon_library.categories")}>
+					<button class="category-chip" type="button" aria-pressed={filter === "all"} on:click={() => chooseFilter("all")} disabled={busy}>
+						{$t("icon_library.all")}
+						<span class="count">{searching ? searchIndex.length : collectionIcons.length}</span>
+					</button>
+					<button class="category-chip" type="button" aria-pressed={filter === "recent"} on:click={() => chooseFilter("recent")} disabled={busy}>
+						<ClockCounterClockwise size={15} aria-hidden="true" />
+						{$t("icon_library.recent")}
+						<span class="count">{recentIcons.length}</span>
+					</button>
+					{#each categoryIds as category (category)}
+						{#if categoryCounts.has(category) || filter === category}
+							<button class="category-chip" type="button" aria-pressed={filter === category} on:click={() => chooseFilter(category)} disabled={busy}>
+								{$t("icon_library.category." + category)}
+								<span class="count">{categoryCounts.get(category) ?? 0}</span>
+							</button>
+						{/if}
+					{/each}
+				</div>
 			{/if}
-			{#if searching || collection?.icons.length}
+			{#if searching || collection?.icons.length || filter !== "all"}
 				<p class="search-count" role="status">
 					{$t(
 						searching
@@ -575,7 +661,8 @@
 									</span>
 									<span class="icon-caption">
 										<span class="truncate">{icon.name}</span>
-										{#if searching && collections.length > 1}<span class="icon-origin truncate" title={owner.name}>{owner.name}</span>{/if}
+										{#if (searching || filter === "recent") && collections.length > 1}<span class="icon-origin truncate" title={owner.name}>{owner.name}</span
+											>{/if}
 									</span>
 								</button>
 							{/each}
@@ -586,8 +673,8 @@
 					{:else}
 						<div class="empty-search">
 							<MagnifyingGlass size={22} />
-							<p>{$t("icon_library.no_results")}</p>
-							<button class="empty-link" type="button" on:click={clearSearch}>{$t("icon_library.clear_search")}</button>
+							<p>{$t(filter === "recent" && !recentIcons.length ? "icon_library.no_recent" : "icon_library.no_results")}</p>
+							{#if query}<button class="empty-link" type="button" on:click={clearSearch}>{$t("icon_library.clear_search")}</button>{/if}
 						</div>
 					{/if}
 				</div>
@@ -797,6 +884,35 @@
 		flex-direction: column;
 		gap: 0.75rem;
 		background: #343434;
+	}
+	.category-filters {
+		display: flex;
+		flex: none;
+		gap: 0.35rem;
+		min-width: 0;
+		overflow-x: auto;
+		padding: 0.1rem 0 0.3rem;
+		scrollbar-width: thin;
+		scrollbar-color: #777 #343434;
+	}
+	.category-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		flex: none;
+		min-height: 1.8rem;
+		padding: 0.22rem 0.5rem;
+		border: 1px solid #666;
+		border-radius: 0.4rem;
+		white-space: nowrap;
+	}
+	.category-chip:enabled:hover {
+		background: #454545;
+	}
+	.category-chip[aria-pressed="true"] {
+		background: #253c5c;
+		border-color: #92bfff;
+		color: #fff;
 	}
 	.import-actions {
 		display: flex;
