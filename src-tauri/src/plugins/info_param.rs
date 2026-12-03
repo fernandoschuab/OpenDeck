@@ -62,6 +62,8 @@ impl From<&crate::shared::DeviceInfo> for DeviceInfo {
 #[derive(Serialize)]
 pub struct Info {
 	pub application: ApplicationInfo,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub openDeckBrowsers: Option<Vec<crate::application_catalog::ApplicationChoice>>,
 	pub plugin: PluginInfo,
 	pub devicePixelRatio: u8,
 	pub colors: ColoursInfo,
@@ -80,6 +82,7 @@ pub async fn make_info(uuid: String, version: String, wine: bool) -> Info {
 	let platform = "linux";
 
 	Info {
+		openDeckBrowsers: None,
 		application: ApplicationInfo {
 			font: "ui-sans-serif".to_owned(),
 			language: if matches!(configured_language.as_str(), "en" | "es" | "zh_CN" | "fr" | "de" | "ja" | "ko") {

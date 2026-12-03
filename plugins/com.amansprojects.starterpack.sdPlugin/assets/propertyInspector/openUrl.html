@@ -1,72 +1,159 @@
 <!doctype html>
 <html lang="en">
 	<head>
-		<script>
-			let update = () => {};
-
-			function connectElgatoStreamDeckSocket(inPort, inPropertyInspectorUUID, inRegisterEvent, inInfo, inActionInfo) {
-				const websocket = new WebSocket("ws://127.0.0.1:" + inPort);
-				inActionInfo = JSON.parse(inActionInfo);
-				websocket.onopen = () => {
-					websocket.send(
-						JSON.stringify({
-							event: inRegisterEvent,
-							uuid: inPropertyInspectorUUID,
-						}),
-					);
-				};
-
-				const down = document.getElementById("down");
-				down.value = inActionInfo.payload.settings.down ?? "";
-				const up = document.getElementById("up");
-				up.value = inActionInfo.payload.settings.up ?? "";
-				const anticlockwise = document.getElementById("anticlockwise");
-				anticlockwise.value = inActionInfo.payload.settings.anticlockwise ?? "";
-				const clockwise = document.getElementById("clockwise");
-				clockwise.value = inActionInfo.payload.settings.clockwise ?? "";
-
-				if (inActionInfo.payload.controller == "Encoder") {
-					document.getElementById("encoder").style.display = "block";
-					document.getElementById("down-label").innerText = "Dial down";
-					document.getElementById("up-label").innerText = "Dial up";
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<link rel="stylesheet" href="sdpi.css" />
+		<style>
+			fieldset {
+				margin: 0;
+				padding: 0;
+				border: 0;
+				min-width: 0;
+			}
+			#options {
+				margin: 0.65rem 0.5rem 0.85rem;
+				padding-top: 0.55rem;
+				border-top: 1px solid var(--sdpi-linecolor);
+			}
+			#browser {
+				text-overflow: ellipsis;
+				min-width: 0;
+				-webkit-appearance: auto;
+				appearance: auto;
+				color-scheme: dark;
+			}
+			#open-url-fields input.sdpi-item-value {
+				box-sizing: border-box;
+				min-width: 0;
+			}
+			#open-url-fields :is(input, select):focus-visible {
+				outline: 2px solid #9bc8ff;
+				outline-offset: -2px;
+			}
+			#fetch-icon {
+				display: inline-block;
+				-webkit-appearance: auto;
+				appearance: auto;
+				flex: none;
+				width: 1em;
+				min-width: 0;
+				height: 1em;
+				margin: 0.2em 0 0;
+				accent-color: #9bc8ff;
+				color-scheme: dark;
+			}
+			#icon-option {
+				display: flex;
+				align-items: start;
+				gap: 0.45rem;
+				margin: 0.7rem 0 0 calc(94px + 0.5rem);
+				color: var(--sdpi-color);
+			}
+			#icon-hint {
+				display: block;
+				margin-top: 0.2rem;
+				font-size: 0.9em;
+				color: #bcbcbc;
+			}
+			@media (max-width: 380px) {
+				#icon-option {
+					margin-inline-start: 0.5rem;
 				}
-
-				update = () => {
-					websocket.send(
-						JSON.stringify({
-							event: "setSettings",
-							context: inActionInfo.context,
-							payload: {
-								down: down.value,
-								up: up.value,
-								anticlockwise: anticlockwise.value,
-								clockwise: clockwise.value,
-							},
-						}),
-					);
+			}
+		</style>
+		<script>
+			function connectElgatoStreamDeckSocket(port, context, registerEvent, infoJson, actionJson) {
+				const info = JSON.parse(infoJson);
+				const action = JSON.parse(actionJson);
+				const locale = info.application?.openDeckLanguage ?? info.application?.language ?? navigator.language;
+				const pt = /^pt(?:[-_]|$)/i.test(locale);
+				const encoder = action.payload.controller === "Encoder";
+				const settings = action.payload.settings ?? {};
+				const get = (id) => document.getElementById(id);
+				const fields = ["down", "up", "anticlockwise", "clockwise"];
+				const browser = get("browser");
+				const fetchIcon = get("fetch-icon");
+				const names = {
+					down: encoder ? (pt ? "Pressionar encoder" : "Dial press") : pt ? "Pressionar tecla" : "Key press",
+					up: encoder ? (pt ? "Soltar encoder" : "Dial release") : pt ? "Soltar tecla" : "Key release",
+					anticlockwise: pt ? "Girar à esquerda" : "Turn left",
+					clockwise: pt ? "Girar à direita" : "Turn right",
 				};
+				document.documentElement.lang = pt ? "pt-BR" : "en";
+				get("encoder").hidden = !encoder;
+				for (const field of fields) {
+					get(field + "-label").textContent = names[field];
+					get(field).value = settings[field] ?? "";
+					get(field).addEventListener("keydown", (event) => {
+						if (event.key === "Enter" && !event.isComposing) get(field).blur();
+					});
+				}
+				get("browser-label").textContent = pt ? "Navegador" : "Browser";
+				get("icon-label").textContent = pt ? "Buscar e aplicar ícone da página" : "Fetch and apply the page icon";
+				get("icon-hint").textContent = pt ? "Usa o primeiro endereço HTTP(S) preenchido." : "Uses the first HTTP(S) address entered.";
+				fetchIcon.checked = settings.fetchIcon !== false;
+				const choices = info.openDeckBrowsers ?? [];
+				browser.add(new Option(pt ? "Padrão do sistema" : "System default", ""));
+				for (const { name, id } of choices) {
+					const duplicate = choices.some((choice) => choice.id !== id && choice.name === name);
+					browser.add(new Option(duplicate ? name + " (" + id + ")" : name, id));
+				}
+				if (settings.browser && !choices.some((choice) => choice.id === settings.browser)) {
+					browser.add(new Option(pt ? "Navegador indisponível" : "Unavailable browser", settings.browser));
+				}
+				browser.value = settings.browser ?? "";
+
+				const socket = new WebSocket("ws://127.0.0.1:" + port);
+				socket.onopen = () => {
+					socket.send(JSON.stringify({ event: registerEvent, uuid: context }));
+					get("open-url-fields").disabled = false;
+				};
+				socket.onclose = () => {
+					get("open-url-fields").disabled = true;
+				};
+				get("open-url-fields").addEventListener("change", () => {
+					if (socket.readyState !== WebSocket.OPEN) return;
+					const payload = { ...settings, browser: browser.value, fetchIcon: fetchIcon.checked };
+					for (const field of fields) payload[field] = get(field).value.trim();
+					socket.send(JSON.stringify({ event: "setSettings", context: action.context, payload }));
+				});
 			}
 		</script>
-		<link rel="stylesheet" href="sdpi.css" />
 	</head>
 	<body>
-		<div class="sdpi-item">
-			<div class="sdpi-item-label" id="down-label">Key down</div>
-			<input id="down" oninput="update()" class="sdpi-item-value" placeholder="https://en.wikipedia.org" />
-		</div>
-		<div class="sdpi-item">
-			<div class="sdpi-item-label" id="up-label">Key up</div>
-			<input id="up" oninput="update()" class="sdpi-item-value" placeholder="mailto:" />
-		</div>
-		<div id="encoder" style="display: none">
+		<fieldset id="open-url-fields" disabled>
 			<div class="sdpi-item">
-				<div class="sdpi-item-label">Dial rotate anticlockwise</div>
-				<input id="anticlockwise" oninput="update()" class="sdpi-item-value" placeholder="file:///etc/hosts" />
+				<label class="sdpi-item-label" id="down-label" for="down">Key press</label>
+				<input id="down" class="sdpi-item-value" placeholder="https://example.org" autocomplete="off" spellcheck="false" />
 			</div>
 			<div class="sdpi-item">
-				<div class="sdpi-item-label">Dial rotate clockwise</div>
-				<input id="clockwise" oninput="update()" class="sdpi-item-value" placeholder="https://httpbin.org/get" />
+				<label class="sdpi-item-label" id="up-label" for="up">Key release</label>
+				<input id="up" class="sdpi-item-value" placeholder="https://example.org" autocomplete="off" spellcheck="false" />
 			</div>
-		</div>
+			<div id="encoder" hidden>
+				<div class="sdpi-item">
+					<label class="sdpi-item-label" id="anticlockwise-label" for="anticlockwise">Turn left</label>
+					<input id="anticlockwise" class="sdpi-item-value" placeholder="https://example.org" autocomplete="off" spellcheck="false" />
+				</div>
+				<div class="sdpi-item">
+					<label class="sdpi-item-label" id="clockwise-label" for="clockwise">Turn right</label>
+					<input id="clockwise" class="sdpi-item-value" placeholder="https://example.org" autocomplete="off" spellcheck="false" />
+				</div>
+			</div>
+			<div id="options">
+				<div class="sdpi-item">
+					<label class="sdpi-item-label" id="browser-label" for="browser">Browser</label>
+					<select class="sdpi-item-value" id="browser"></select>
+				</div>
+				<label id="icon-option" for="fetch-icon">
+					<input type="checkbox" id="fetch-icon" aria-describedby="icon-hint" checked />
+					<span>
+						<span id="icon-label">Fetch and apply the page icon</span>
+						<small id="icon-hint">Uses the first HTTP(S) address entered.</small>
+					</span>
+				</label>
+			</div>
+		</fieldset>
 	</body>
 </html>

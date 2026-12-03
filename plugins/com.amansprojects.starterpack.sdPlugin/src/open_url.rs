@@ -9,6 +9,24 @@ pub struct OpenUrlSettings {
 	up: Option<String>,
 	anticlockwise: Option<String>,
 	clockwise: Option<String>,
+	browser: Option<String>,
+}
+
+impl OpenUrlSettings {
+	async fn open(&self, url: Option<&str>) -> OpenActionResult<()> {
+		let Some(url) = url.map(str::trim).filter(|url| !url.is_empty()) else {
+			return Ok(());
+		};
+		if let Some(browser) = self.browser.as_deref().filter(|browser| !browser.is_empty()) {
+			send_arbitrary_json(serde_json::json!({
+				"event": "openUrl",
+				"payload": { "url": url, "browser": browser },
+			}))
+			.await
+		} else {
+			open_url(url.to_owned()).await
+		}
+	}
 }
 
 pub struct OpenUrlAction;
@@ -22,12 +40,7 @@ impl Action for OpenUrlAction {
 		_instance: &Instance,
 		settings: &Self::Settings,
 	) -> OpenActionResult<()> {
-		if let Some(url) = settings.down.as_ref()
-			&& !url.trim().is_empty()
-		{
-			open_url(url.clone()).await?;
-		}
-		Ok(())
+		settings.open(settings.down.as_deref()).await
 	}
 
 	async fn key_up(
@@ -35,12 +48,7 @@ impl Action for OpenUrlAction {
 		_instance: &Instance,
 		settings: &Self::Settings,
 	) -> OpenActionResult<()> {
-		if let Some(url) = settings.up.as_ref()
-			&& !url.trim().is_empty()
-		{
-			open_url(url.clone()).await?;
-		}
-		Ok(())
+		settings.open(settings.up.as_deref()).await
 	}
 
 	async fn dial_down(
@@ -71,11 +79,6 @@ impl Action for OpenUrlAction {
 		} else {
 			&settings.clockwise
 		};
-		if let Some(url) = input.as_ref()
-			&& !url.trim().is_empty()
-		{
-			open_url(url.clone()).await?;
-		}
-		Ok(())
+		settings.open(input.as_deref()).await
 	}
 }

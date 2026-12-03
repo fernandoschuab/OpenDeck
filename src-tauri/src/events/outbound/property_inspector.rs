@@ -61,6 +61,9 @@ pub async fn property_inspector_did_appear(context: ActionContext, event: &'stat
 		if instance.action.property_inspector.is_empty() || crate::profile_picker::is_switch_profile(instance) {
 			return Ok(());
 		}
+		if event == "propertyInspectorDidAppear" {
+			crate::website_icon::inspector_opened(instance);
+		}
 		super::send_to_plugin(
 			&instance.action.plugin,
 			&PropertyInspectorDidAppearEvent {

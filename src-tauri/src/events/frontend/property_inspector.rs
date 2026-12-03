@@ -5,9 +5,13 @@ use crate::shared::ActionContext;
 use tauri::command;
 
 #[command]
-pub async fn make_info(plugin: String) -> Result<crate::plugins::info_param::Info, Error> {
+pub async fn make_info(plugin: String, action: Option<String>) -> Result<crate::plugins::info_param::Info, Error> {
 	let manifest = crate::plugins::manifest::read_manifest(&crate::shared::config_dir().join("plugins").join(&plugin))?;
-	Ok(crate::plugins::info_param::make_info(plugin, manifest.version, false).await)
+	let mut info = crate::plugins::info_param::make_info(plugin.clone(), manifest.version, false).await;
+	if plugin == crate::profile_picker::STARTERPACK && action.as_deref() == Some(crate::website_icon::OPEN_URL) {
+		info.openDeckBrowsers = Some(crate::browser::choices().await);
+	}
+	Ok(info)
 }
 
 #[command]

@@ -37,7 +37,7 @@
 		}
 
 		if (instance == null || !iframe?.src || !iframe.src.startsWith(getWebserverUrl())) return;
-		const info = JSON.stringify(await invoke("make_info", { plugin: instance.action.plugin }));
+		const info = JSON.stringify(await invoke("make_info", { plugin: instance.action.plugin, action: instance.action.uuid }));
 
 		iframe?.contentWindow?.postMessage(
 			{

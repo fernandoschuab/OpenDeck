@@ -5,6 +5,7 @@ mod app_launcher;
 mod app_presence;
 mod application_catalog;
 mod application_watcher;
+mod browser;
 mod device_sleep;
 mod elgato;
 mod encoder_layouts;
@@ -14,6 +15,7 @@ mod power_events;
 mod profile_picker;
 mod shared;
 mod store;
+mod website_icon;
 mod zip_extract;
 
 mod built_info {

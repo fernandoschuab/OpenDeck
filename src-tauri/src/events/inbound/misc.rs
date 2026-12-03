@@ -7,11 +7,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 pub struct OpenUrlEvent {
 	pub url: String,
+	pub browser: Option<String>,
 }
 
 pub async fn open_url(event: PayloadEvent<OpenUrlEvent>) -> Result<(), anyhow::Error> {
 	log::debug!("Opening URL {}", event.payload.url);
-	open::that_detached(event.payload.url)?;
+	tokio::task::spawn_blocking(move || crate::browser::open(&event.payload.url, event.payload.browser.as_deref())).await??;
 	Ok(())
 }
 
