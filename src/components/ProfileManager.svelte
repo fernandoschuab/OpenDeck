@@ -15,6 +15,7 @@
 	import { invoke } from "@tauri-apps/api/core";
 	import { listen } from "@tauri-apps/api/event";
 	import { message } from "@tauri-apps/plugin-dialog";
+	import { onDestroy } from "svelte";
 
 	let folders: { [name: string]: string[] } = {};
 	let value: string;
@@ -173,31 +174,76 @@
 	let nameInput: HTMLInputElement;
 
 	let showApplicationManager: boolean = false;
-	let applications: string[];
-	let applicationProfiles: { [appName: string]: { [device: string]: string } };
-	(async () => {
-		applications = await invoke("get_applications");
-		applicationProfiles = await invoke("get_application_profiles");
-	})();
-	listen("applications", ({ payload }: { payload: string[] }) => (applications = payload));
-	let applicationsAddAppName: string = "opendeck_select_application";
-	let applicationsAddProfile: string = "opendeck_select_profile";
-	$: {
-		if (applicationsAddAppName != "opendeck_select_application" && applicationsAddProfile != "opendeck_select_profile") {
-			applicationProfiles[applicationsAddAppName] ||= {};
-			applicationProfiles[applicationsAddAppName][device.id] = applicationsAddProfile;
-			applicationsAddAppName = "opendeck_select_application";
-			applicationsAddProfile = "opendeck_select_profile";
+	type ApplicationChoice = { id: string; name: string };
+	type ApplicationProfiles = Record<string, Record<string, string>>;
+	let applications: ApplicationChoice[] = [];
+	let applicationProfiles: ApplicationProfiles = {};
+	let applicationsAddAppName = "";
+	let applicationsAddProfile = "";
+	let applicationsBusy = false;
+	let associationBusy = false;
+	let applicationsError = "";
+	let needsFocusExtension = false;
+	const defaultApplication = "opendeck_default";
+	$: applicationNames = new Map(applications.map(({ id, name }) => [id, name]));
+	$: availableApplications = applications.filter(({ id }) => !applicationProfiles[id]?.[device.id]);
+
+	async function loadApplications(refresh: boolean) {
+		if (applicationsBusy) return;
+		applicationsBusy = true;
+		applicationsError = "";
+		try {
+			const [list, rules, needsExtension] = await Promise.all([
+				invoke<ApplicationChoice[]>("get_applications", { refresh }),
+				invoke<ApplicationProfiles>("get_application_profiles"),
+				invoke<boolean>("application_focus_needs_extension"),
+			]);
+			applications = list.sort((a, b) => a.name.localeCompare(b.name));
+			applicationProfiles = rules;
+			needsFocusExtension = needsExtension;
+		} catch (error) {
+			console.error("Failed to load application profiles", error);
+			applicationsError = $t("profile_manager.application_profiles.load_error");
+		} finally {
+			applicationsBusy = false;
 		}
 	}
-	$: {
-		if (applicationProfiles) {
-			applicationProfiles = Object.fromEntries(
-				Object.entries(applicationProfiles).filter(([_, devices]) => Object.values(devices).filter((v) => v).length != 0),
-			);
-			invoke("set_application_profiles", { value: applicationProfiles });
+
+	function openApplicationManager() {
+		showApplicationManager = true;
+		void loadApplications(true);
+	}
+
+	async function saveApplication(application: string, profile: string | null) {
+		if (!application || associationBusy || applicationsBusy) return false;
+		associationBusy = true;
+		applicationsError = "";
+		try {
+			await invoke("set_application_profile", { device: device.id, application, profile });
+			const devices = { ...applicationProfiles[application] };
+			if (profile) devices[device.id] = profile;
+			else delete devices[device.id];
+			applicationProfiles = { ...applicationProfiles, [application]: devices };
+			return true;
+		} catch (error) {
+			console.error("Failed to save application profile", error);
+			applicationsError = $t("profile_manager.application_profiles.save_error");
+			return false;
+		} finally {
+			associationBusy = false;
 		}
 	}
+
+	async function addApplication() {
+		if (!applicationsAddProfile || !(await saveApplication(applicationsAddAppName, applicationsAddProfile))) return;
+		applicationsAddAppName = "";
+		applicationsAddProfile = "";
+	}
+
+	const applicationListener = listen("applications", () => {
+		if (showApplicationManager && !associationBusy) void loadApplications(false);
+	});
+	onDestroy(() => void applicationListener.then((unlisten) => unlisten()));
 
 	let measure: HTMLSpanElement;
 	let selectWidth = 0;
@@ -227,7 +273,19 @@
 	</select>
 </div>
 
+<button
+	type="button"
+	class="flex items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-xs text-neutral-300 hover:bg-neutral-700 hover:text-neutral-100 focus-visible:outline-2 focus-visible:outline-blue-400"
+	on:click={openApplicationManager}
+>
+	<Browsers size={15} />
+	{$t("profile_manager.application_profiles")}
+</button>
+
 <svelte:window
+	on:focus={() => {
+		if (showApplicationManager && !associationBusy) void loadApplications(true);
+	}}
 	on:keydown={(event) => {
 		if (event.key == "Escape") {
 			if (showApplicationManager) showApplicationManager = false;
@@ -265,7 +323,7 @@
 
 		<button
 			class="ml-2 px-4 flex items-center text-neutral-300 bg-neutral-900 hover:bg-neutral-800 transition-colors border border-neutral-600 rounded-lg"
-			on:click={() => (showApplicationManager = true)}
+			on:click={openApplicationManager}
 			aria-label={$t("profile_manager.application_profiles")}
 		>
 			<Browsers size={24} />
@@ -325,22 +383,50 @@
 <Popup show={showApplicationManager} label={$t("profile_manager.application_profiles")}>
 	<svelte:fragment slot="header">
 		<button class="mr-1 float-right text-xl text-neutral-300" on:click={() => (showApplicationManager = false)} aria-label={$t("settings.close")}>✕</button>
-		<h2 class="text-xl font-semibold text-neutral-300">{device.name}</h2>
-		<span class="text-sm text-neutral-400">{$t("profile_manager.application_profiles.hint.1")}</span>
-		<span class="text-sm text-neutral-400">{$t("profile_manager.application_profiles.hint.2")}</span>
+		<h2 class="text-xl font-semibold text-neutral-300">{$t("profile_manager.application_profiles")}</h2>
+		<p class="text-sm text-neutral-300">{device.name} · {$t("profile_manager.application_profiles.hint.2")}</p>
+		{#if needsFocusExtension}
+			<p class="mt-2 text-sm text-amber-200">
+				{$t("profile_manager.application_profiles.gnome")}
+				<a
+					href="https://extensions.gnome.org/extension/4724/window-calls/"
+					class="underline underline-offset-2 hover:text-amber-100"
+					on:click|preventDefault={(event) => invoke("open_url", { url: event.currentTarget.href })}>Window Calls</a
+				>
+			</p>
+		{/if}
 	</svelte:fragment>
 
-	<table class="w-full text-neutral-300 divide-y divide-neutral-500!">
+	<div class="mt-3 flex items-center justify-end">
+		<button
+			type="button"
+			class="rounded-md border border-neutral-600 px-2.5 py-1.5 text-sm text-neutral-200 hover:bg-neutral-700 disabled:opacity-60"
+			disabled={applicationsBusy || associationBusy}
+			on:click={() => loadApplications(true)}
+		>
+			{$t(applicationsBusy ? "profile_manager.application_profiles.loading_apps" : "profile_manager.application_profiles.refresh")}
+		</button>
+	</div>
+	{#if applicationsError}<p role="alert" class="mt-2 text-sm text-red-300">{applicationsError}</p>{/if}
+	<table class="mt-1 w-full text-neutral-300 divide-y divide-neutral-500!">
 		{#each Object.entries(applicationProfiles).sort( (a, b) => (a[0] == "opendeck_default" ? -1 : b[0] == "opendeck_default" ? 1 : a[0].localeCompare(b[0])), ) as [appName, devices]}
 			{#if devices[device.id]}
+				{@const name =
+					appName === defaultApplication ? $t("profile_manager.default_profile") : (applicationNames.get(appName) ?? appName.replace(/^desktop:/, ""))}
 				<tr class="h-12">
-					<td>{appName == "opendeck_default" ? $t("profile_manager.default_profile") : appName}:</td>
+					<td class="pe-2 break-words">{name}</td>
 					<td class="select-wrapper">
 						<select
-							bind:value={applicationProfiles[appName][device.id]}
+							value={devices[device.id]}
+							disabled={applicationsBusy || associationBusy}
+							on:change={(event) => {
+								const next = event.currentTarget.value;
+								event.currentTarget.value = devices[device.id];
+								void saveApplication(appName, next || null);
+							}}
 							class="w-full"
 							aria-label={$t("profile_manager.application_profiles.aria", {
-								name: appName == "opendeck_default" ? $t("profile_manager.default_profile") : appName,
+								name,
 							})}
 						>
 							{#each Object.entries(folders) as [id, profiles]}
@@ -357,7 +443,7 @@
 								{/if}
 							{/each}
 							<option disabled>──────────</option>
-							<option value={undefined}>{$t("profile_manager.remove_application")}</option>
+							<option value="">{$t("profile_manager.remove_application")}</option>
 						</select>
 					</td>
 				</tr>
@@ -365,24 +451,32 @@
 		{/each}
 		<tr class="h-12">
 			<td class="w-48 select-wrapper">
-				<select bind:value={applicationsAddAppName} class="w-full" aria-label={$t("profile_manager.select_application")}>
-					<option selected disabled value="opendeck_select_application">{$t("profile_manager.select_application.placeholder")}</option>
-					{#if !applicationProfiles["opendeck_default"] || !applicationProfiles["opendeck_default"][device.id]}
+				<select
+					bind:value={applicationsAddAppName}
+					class="w-full"
+					aria-label={$t("profile_manager.select_application")}
+					disabled={applicationsBusy || associationBusy}
+				>
+					<option disabled value="">{$t("profile_manager.select_application.placeholder")}</option>
+					{#if !applicationProfiles[defaultApplication]?.[device.id]}
 						<option value="opendeck_default">{$t("profile_manager.default_profile")}</option>
-						{#if applications.filter((appName) => !applicationProfiles[appName] || !applicationProfiles[appName][device.id]).length > 0}
+						{#if availableApplications.length > 0}
 							<option disabled>──────────</option>
 						{/if}
 					{/if}
-					{#each applications as appName}
-						{#if !applicationProfiles[appName] || !applicationProfiles[appName][device.id]}
-							<option value={appName}>{appName}</option>
-						{/if}
+					{#each availableApplications as app (app.id)}
+						<option value={app.id}>{app.name}</option>
 					{/each}
 				</select>
 			</td>
 			<td class="w-96 select-wrapper">
-				<select bind:value={applicationsAddProfile} class="w-full" aria-label={$t("profile_manager.select_profile")}>
-					<option selected disabled value="opendeck_select_profile">{$t("profile_manager.select_profile.placeholder")}</option>
+				<select
+					bind:value={applicationsAddProfile}
+					class="w-full"
+					aria-label={$t("profile_manager.select_profile")}
+					disabled={applicationsBusy || associationBusy}
+				>
+					<option disabled value="">{$t("profile_manager.select_profile.placeholder")}</option>
 					{#each Object.entries(folders) as [id, profiles]}
 						{#if id && profiles.length}
 							<optgroup label={id}>
@@ -400,4 +494,14 @@
 			</td>
 		</tr>
 	</table>
+	<div class="mt-2 flex justify-end">
+		<button
+			type="button"
+			class="rounded-md border border-blue-500 bg-blue-600 px-3 py-1.5 text-sm text-white enabled:hover:bg-blue-500 disabled:border-neutral-600 disabled:bg-neutral-700 disabled:opacity-60"
+			disabled={!applicationsAddAppName || !applicationsAddProfile || applicationsBusy || associationBusy}
+			on:click={addApplication}
+		>
+			{$t("profile_manager.application_profiles.link")}
+		</button>
+	</div>
 </Popup>

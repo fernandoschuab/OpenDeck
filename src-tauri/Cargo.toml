@@ -58,6 +58,7 @@ chrono = "0.4"
 psp = { git = "https://github.com/pewsheen/psp", rev = "d2936425122e26822a2c126e958ca966cac82b3c" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+gio = "0.18"
 libc = "0.2"
 zbus = "5.13"
 

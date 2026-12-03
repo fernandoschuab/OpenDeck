@@ -3545,6 +3545,7 @@ dependencies = [
  "fix-path-env",
  "font-loader",
  "futures",
+ "gio",
  "hidapi",
  "image",
  "json-patch",

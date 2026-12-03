@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { invoke } from "@tauri-apps/api/core";
 	import { onMount, tick } from "svelte";
+	import { defaultIconColour } from "$lib/actionColours";
 	import { t } from "$lib/i18n";
 	import DotsThree from "phosphor-svelte/lib/DotsThree";
 	import FolderSimple from "phosphor-svelte/lib/FolderSimple";
@@ -611,7 +612,7 @@
 				{#if selected}
 					<p class="preview-name" title={selected.name}>{selected.name}</p>
 					<button class="control change-colour" type="button" bind:this={colourButton} disabled={busy} on:click={onPickColour}>
-						<span class="colour-sample" class:has-colour={iconColour !== null} style:background-color={iconColour ?? undefined} aria-hidden="true"></span>
+						<span class="colour-sample" style:background-color={iconColour ?? defaultIconColour} aria-hidden="true"></span>
 						{$t("colour_picker.title.icon")}
 					</button>
 					<div class="preview-size">
@@ -1080,10 +1081,6 @@
 		height: 0.75rem;
 		border: 1px solid #aaa;
 		border-radius: 50%;
-		background: repeating-conic-gradient(#737373 0% 25%, #444 0% 50%) 0 0 / 0.375rem 0.375rem;
-	}
-	.colour-sample.has-colour {
-		background-image: none;
 	}
 
 	.preview-size {

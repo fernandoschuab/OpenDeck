@@ -5,6 +5,7 @@
 	import IconLibrary from "./IconLibrary.svelte";
 	import X from "phosphor-svelte/lib/X";
 
+	import { defaultIconColour } from "$lib/actionColours";
 	import { t } from "$lib/i18n";
 	import { fitIconImage, getImage, renderImage, resizeImage } from "$lib/rendererHelper";
 
@@ -48,6 +49,16 @@
 	let savingAppearance: Promise<unknown> | undefined;
 
 	let fonts: string[] = [];
+	let dialog: HTMLDialogElement;
+	onMount(() => {
+		const editor = dialog;
+		editor.addEventListener("keydown", handleEditorKeydown);
+		editor.showModal();
+		return () => {
+			editor.removeEventListener("keydown", handleEditorKeydown);
+			editor.close();
+		};
+	});
 	onMount(async () => {
 		fonts = await invoke("get_fonts");
 	});
@@ -89,6 +100,7 @@
 		}
 		initialColour = target === "icon" && libraryOpen ? libraryColour : (current[colourFields[target]] ?? null);
 		if (initialColour === "transparent") initialColour = null;
+		if (target === "icon") initialColour ??= defaultIconColour;
 		draft = initialColour;
 		colourError = "";
 		picker = target;
@@ -268,19 +280,25 @@
 	function updateNumber(field: "size" | "stroke_size", input: HTMLInputElement) {
 		if (input.validity.valid && Number.isInteger(input.valueAsNumber)) updateState({ [field]: input.valueAsNumber });
 	}
-</script>
 
-<svelte:window
-	on:keydown={(event) => {
-		if (event.key !== "Escape" || pending || libraryBusy) return;
+	function dismissEditor(event: Event) {
+		event.preventDefault();
+		if (pending || libraryBusy) return;
 		if (picker) closeColour();
 		else if (libraryOpen) closeLibrary();
 		else showEditor = false;
-	}}
-/>
+	}
 
-<div
-	class="editor-shell absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 p-2 text-neutral-300 bg-neutral-700 border border-neutral-600 rounded-lg z-10 max-h-[calc(100vh-2rem)] overflow-y-auto"
+	function handleEditorKeydown(event: KeyboardEvent) {
+		if (event.key === "Escape" && !event.defaultPrevented) dismissEditor(event);
+	}
+</script>
+
+<dialog
+	bind:this={dialog}
+	on:cancel={dismissEditor}
+	aria-label={instance.action.name}
+	class="editor-shell fixed inset-0 m-auto p-2 text-neutral-300 bg-neutral-700 border border-neutral-600 rounded-lg w-fit h-fit max-w-[calc(100%-1.25rem)] max-h-[calc(100%-2rem)] overflow-auto"
 	class:wide={libraryOpen && !picker}
 	class:colour-mode={picker !== null}
 	style="color-scheme: dark"
@@ -459,7 +477,7 @@
 
 					<div class="mt-2 flex items-center gap-1">
 						{#each targets as target}
-							{@const colour = target === "icon" ? current.icon_colour : current.background_colour}
+							{@const colour = target === "icon" ? (current.icon_colour ?? defaultIconColour) : current.background_colour}
 							<button
 								type="button"
 								class="flex items-center gap-1 rounded-md border border-neutral-500 px-1.5 py-0.5 text-xs text-neutral-100 hover:bg-neutral-600"
@@ -660,9 +678,12 @@
 			</fieldset>
 		{/if}
 	</div>
-</div>
+</dialog>
 
 <style>
+	.editor-shell::backdrop {
+		background: transparent;
+	}
 	.editor-shell.colour-mode {
 		width: min(38.75rem, calc(100vw - 1.25rem));
 		padding: 0;

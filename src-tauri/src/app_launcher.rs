@@ -25,7 +25,7 @@ pub fn desktop_target(instance: &ActionInstance) -> Option<&str> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) use linux::desktop_entry_value;
+pub(crate) use linux::{desktop_entry_value, focused_window};
 
 #[tauri::command]
 pub async fn can_close_app_windows() -> bool {
@@ -62,11 +62,29 @@ mod linux {
 	const SERVICE: &str = "org.gnome.Shell";
 	const PATH: &str = "/org/gnome/Shell/Extensions/Windows";
 	const INTERFACE: &str = "org.gnome.Shell.Extensions.Windows";
+	static FOCUS_BUS: tokio::sync::OnceCell<Connection> = tokio::sync::OnceCell::const_new();
 
 	#[derive(Deserialize)]
 	struct Window {
 		id: u32,
 		wm_class: Option<String>,
+	}
+
+	pub async fn focused_window() -> Option<(String, std::path::PathBuf)> {
+		#[derive(Deserialize)]
+		struct FocusWindow {
+			wm_class: Option<String>,
+			#[serde(default)]
+			focus: bool,
+			#[serde(default)]
+			pid: i64,
+		}
+		let connection = FOCUS_BUS.get_or_try_init(Connection::session).await.ok()?;
+		let proxy = Proxy::new(connection, SERVICE, PATH, INTERFACE).await.ok()?;
+		let list: String = proxy.call("List", &()).await.ok()?;
+		let window = serde_json::from_str::<Vec<FocusWindow>>(&list).ok()?.into_iter().find(|window| window.focus)?;
+		let executable = tokio::fs::read_link(format!("/proc/{}/exe", window.pid)).await.unwrap_or_default();
+		Some((window.wm_class?, executable))
 	}
 
 	pub async fn window_calls_available() -> bool {

@@ -1,8 +1,10 @@
 export type HLS = { hue: number; lightness: number; saturation: number };
 
+export const defaultIconColour = "#FFFFFF";
+
 // Pure white and black followed by the Open Color families.
 export const palette = [
-	{ key: "basic", shades: ["#FFFFFF", "#000000"] },
+	{ key: "basic", shades: [defaultIconColour, "#000000"] },
 	{ key: "gray", shades: "F8F9FA F1F3F5 E9ECEF DEE2E6 CED4DA ADB5BD 868E96 495057 343A40 212529".split(" ").map((hex) => "#" + hex) },
 	{ key: "red", shades: "FFF5F5 FFE3E3 FFC9C9 FFA8A8 FF8787 FF6B6B FA5252 F03E3E E03131 C92A2A".split(" ").map((hex) => "#" + hex) },
 	{ key: "pink", shades: "FFF0F6 FFDEEB FCC2D7 FAA2C1 F783AC F06595 E64980 D6336C C2255C A61E4D".split(" ").map((hex) => "#" + hex) },

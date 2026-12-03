@@ -3,6 +3,7 @@
 
 mod app_launcher;
 mod app_presence;
+mod application_catalog;
 mod application_watcher;
 mod device_sleep;
 mod elgato;
@@ -81,6 +82,8 @@ async fn main() {
 			frontend::get_applications,
 			frontend::get_application_profiles,
 			frontend::set_application_profiles,
+			frontend::set_application_profile,
+			frontend::application_focus_needs_extension,
 			frontend::get_fonts,
 			frontend::instances::create_instance,
 			frontend::instances::move_instance,

@@ -103,8 +103,18 @@ pub async fn get_localisations(locale: &str) -> Result<HashMap<String, serde_jso
 }
 
 #[command]
-pub async fn get_applications() -> Vec<String> {
-	crate::application_watcher::APPLICATIONS.read().await.clone()
+pub async fn get_applications(refresh: Option<bool>) -> Vec<crate::application_catalog::ApplicationChoice> {
+	if refresh.unwrap_or(false) {
+		crate::application_catalog::refresh().await;
+		crate::application_watcher::PROFILE_RULES_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+	}
+	let observed = crate::application_watcher::APPLICATIONS.read().await;
+	crate::application_catalog::choices(&observed)
+}
+
+#[command]
+pub async fn application_focus_needs_extension() -> bool {
+	crate::application_watcher::gnome_wayland() && !crate::app_launcher::can_close_app_windows().await
 }
 
 #[command]
@@ -115,8 +125,44 @@ pub async fn get_application_profiles() -> crate::application_watcher::Applicati
 #[command]
 pub async fn set_application_profiles(value: crate::application_watcher::ApplicationProfiles) -> Result<(), Error> {
 	let mut store = crate::application_watcher::APPLICATION_PROFILES.write().await;
-	store.value = value;
-	Ok(store.save()?)
+	let previous = std::mem::replace(&mut store.value, value);
+	if let Err(error) = store.save() {
+		store.value = previous;
+		return Err(error.into());
+	}
+	crate::application_watcher::PROFILE_RULES_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+	Ok(())
+}
+
+#[command]
+pub async fn set_application_profile(device: String, application: String, profile: Option<String>) -> Result<(), Error> {
+	if !DEVICES.contains_key(&device) {
+		return Err(anyhow::anyhow!("Device is not connected").into());
+	}
+	if application.trim().is_empty() {
+		return Err(anyhow::anyhow!("Application ID is empty").into());
+	}
+	if let Some(id) = &profile
+		&& !crate::store::profiles::get_device_profiles(&device)?.contains(id)
+	{
+		return Err(anyhow::anyhow!("Profile no longer exists").into());
+	}
+	let mut store = crate::application_watcher::APPLICATION_PROFILES.write().await;
+	let previous = store.value.clone();
+	if let Some(profile) = profile {
+		store.value.entry(application).or_default().insert(device, profile);
+	} else if let Some(devices) = store.value.get_mut(&application) {
+		devices.remove(&device);
+		if devices.is_empty() {
+			store.value.remove(&application);
+		}
+	}
+	if let Err(error) = store.save() {
+		store.value = previous;
+		return Err(error.into());
+	}
+	crate::application_watcher::PROFILE_RULES_VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+	Ok(())
 }
 
 #[command]
