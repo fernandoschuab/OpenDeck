@@ -1,0 +1,275 @@
+:root {
+	color-scheme: dark;
+	font:
+		13px/1.45 system-ui,
+		sans-serif;
+	background: #292929;
+	color: #ebebeb;
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+[hidden] {
+	display: none !important;
+}
+body {
+	margin: 0;
+}
+main {
+	max-width: 48rem;
+	padding: 0 0.85rem 1rem;
+}
+
+button,
+select,
+input,
+textarea {
+	font: inherit;
+	color: inherit;
+	background: #353535;
+	border: 1px solid #666;
+	border-radius: 0.38rem;
+	min-height: 2.15rem;
+	padding: 0.32rem 0.55rem;
+}
+button,
+select {
+	cursor: pointer;
+}
+button:disabled,
+select:disabled {
+	cursor: default;
+	opacity: 0.5;
+}
+button:hover:enabled {
+	background: #494949;
+}
+:focus-visible {
+	outline: 2px solid #9bc8ff;
+	outline-offset: 2px;
+}
+
+.editor-header {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	background: #292929;
+	padding-bottom: 0.45rem;
+	border-bottom: 1px solid #505050;
+}
+
+.tabs {
+	display: flex;
+	gap: 0.4rem;
+	border-bottom: 1px solid #505050;
+	margin-bottom: 0.7rem;
+}
+.tabs button {
+	background: transparent;
+	border: 0;
+	border-bottom: 2px solid transparent;
+	border-radius: 0;
+	padding: 0.55rem 0.7rem;
+	color: #ccc;
+	font-weight: 600;
+}
+.tabs [aria-selected="true"] {
+	border-bottom-color: #9bc8ff;
+	color: #f5f8ff;
+}
+
+.toolbar,
+.toolbar-actions,
+.trigger,
+.step-header,
+.step-actions {
+	display: flex;
+	align-items: center;
+	gap: 0.45rem;
+}
+.toolbar {
+	justify-content: space-between;
+	gap: 0.65rem;
+	flex-wrap: wrap;
+}
+.toolbar-actions {
+	margin-inline-start: auto;
+	flex-wrap: wrap;
+}
+.trigger {
+	color: #ddd;
+	flex-wrap: wrap;
+}
+.primary {
+	background: #a5cdff;
+	border-color: #a5cdff;
+	color: #101d2c;
+	font-weight: 650;
+}
+.primary:hover:enabled {
+	background: #c6e0ff;
+}
+.feedback p {
+	margin: 0.55rem 0;
+	overflow-wrap: anywhere;
+}
+#notice {
+	color: #c8d6e6;
+}
+#edit-error,
+#runtime-error {
+	color: #ffb5b5;
+}
+
+fieldset {
+	border: 0;
+	margin: 0;
+	padding: 0;
+	min-inline-size: 0;
+}
+#steps {
+	list-style: none;
+	margin: 0.65rem 0 0;
+	padding: 0;
+	display: grid;
+	gap: 0.4rem;
+}
+#steps:empty {
+	margin: 0;
+}
+.empty {
+	margin: 0.7rem 0;
+	color: #c8c8c8;
+}
+#restore {
+	margin-top: 0.55rem;
+	max-width: 100%;
+}
+.step {
+	background: #303030;
+	border: 1px solid #545454;
+	border-radius: 0.5rem;
+}
+.step-header {
+	min-width: 0;
+	padding: 0.2rem;
+	justify-content: space-between;
+}
+.step-toggle {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	flex: 1;
+	min-width: 0;
+	text-align: start;
+	border-color: transparent;
+	background: transparent;
+	scroll-margin-top: 7rem;
+}
+.step-toggle .type {
+	font-weight: 650;
+	flex: none;
+}
+.step-toggle .summary {
+	color: #c8c8c8;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+.step-toggle .chevron {
+	color: #bbd7f6;
+}
+.step-actions {
+	flex: none;
+	gap: 0.12rem;
+}
+.step-actions button {
+	min-width: 2rem;
+	background: transparent;
+	border-color: transparent;
+	padding-inline: 0.2rem;
+}
+.step-fields {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	align-items: start;
+	gap: 0.55rem;
+	padding: 0.6rem;
+	border-top: 1px solid #505050;
+}
+.step-fields label:not(.modifier),
+.code-label {
+	display: grid;
+	gap: 0.25rem;
+	min-width: 0;
+}
+.step-fields input,
+.step-fields textarea,
+.step-fields select,
+#source {
+	width: 100%;
+	min-width: 0;
+}
+.step-fields .wide,
+.step-fields .modifiers {
+	grid-column: 1/-1;
+}
+.modifiers legend {
+	margin-bottom: 0.25rem;
+}
+.modifiers .modifier {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.25rem;
+	margin-right: 0.75rem;
+}
+.modifiers input {
+	width: auto;
+	min-height: 1.4rem;
+	margin: 0;
+	accent-color: #9bc8ff;
+}
+.code-label {
+	margin: 0.65rem 0 0.25rem;
+}
+textarea {
+	resize: vertical;
+}
+#source,
+pre {
+	font:
+		12px/1.5 ui-monospace,
+		monospace;
+}
+.reference {
+	margin-top: 0.45rem;
+	color: #ccc;
+}
+.reference summary {
+	cursor: pointer;
+}
+.reference pre {
+	overflow-x: auto;
+	background: #202020;
+	padding: 0.55rem;
+	border-radius: 0.35rem;
+}
+a {
+	color: #a5cdff;
+}
+
+@media (max-width: 380px) {
+	.step-fields {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.step-toggle {
+		flex-wrap: wrap;
+		gap: 0.15rem 0.35rem;
+	}
+	.step-toggle .summary {
+		flex-basis: 100%;
+	}
+}

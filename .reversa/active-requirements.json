@@ -1,9 +1,10 @@
 {
   "schema-version": 1,
-  "feature-dir": "_reversa_forward/008-biblioteca-svg",
-  "feature-id": "008",
-  "short-name": "biblioteca-svg",
-  "started-at": "2026-11-29T00:05:31.136483+00:00",
+  "feature-dir": "_reversa_forward/009-editor-simulate-input",
+  "feature-id": "009",
+  "short-name": "editor-simulate-input",
+  "started-at": "2026-12-03T14:38:56.512379+00:00",
+  "current-stage": "done",
   "stages-completed": [
     "requirements",
     "plan",
@@ -11,6 +12,5 @@
     "coding",
     "sync"
   ],
-  "paused-features": [],
-  "current-stage": "done"
+  "paused-features": []
 }

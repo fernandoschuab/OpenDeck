@@ -1,6 +1,6 @@
 {
   "schema-version": 1,
-  "started-at": "2026-11-29T00:05:31.136483+00:00",
+  "started-at": "2026-12-03T14:38:56.512379+00:00",
   "status": "done",
   "answers": {
     "target": "sync",
@@ -10,15 +10,15 @@
   },
   "queue": [
     {
-      "item": "008-biblioteca-svg",
-      "feature-dir": "_reversa_forward/008-biblioteca-svg",
+      "item": "009-editor-simulate-input",
+      "feature-dir": "_reversa_forward/009-editor-simulate-input",
       "status": "done",
       "last-stage": "done",
-      "note": "4/4 ações. 23 testes Rust, check e build Deno, fluxo de interface e WebKit aprovados."
+      "note": "4/4 ações. Três testes Rust, build de host e plugin, check Deno e WebKitGTK em duas larguras com plugin real."
     }
   ],
   "warnings": [
     "allowLegacyEdits=true com allowedPaths=[]",
-    "Validação em hardware físico pendente."
+    "Validação de execução em hardware físico pendente."
   ]
 }

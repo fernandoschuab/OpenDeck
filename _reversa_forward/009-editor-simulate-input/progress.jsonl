@@ -1,0 +1,4 @@
+{"ts": "2026-12-03T14:48:52.018073+00:00", "action": "T001", "status": "done", "files": ["plugins/com.amansprojects.starterpack.sdPlugin/src/input_simulation.rs"]}
+{"ts": "2026-12-03T14:48:52.018073+00:00", "action": "T002", "status": "done", "files": ["plugins/com.amansprojects.starterpack.sdPlugin/assets/propertyInspector/inputSimulation.js"]}
+{"ts": "2026-12-03T14:48:52.018073+00:00", "action": "T003", "status": "done", "files": ["plugins/com.amansprojects.starterpack.sdPlugin/assets/propertyInspector/inputSimulation.html", "plugins/com.amansprojects.starterpack.sdPlugin/assets/propertyInspector/inputSimulation.css", "plugins/com.amansprojects.starterpack.sdPlugin/assets/propertyInspector/inputSimulation.js", "src-tauri/src/plugins/info_param.rs"]}
+{"ts": "2026-12-03T14:48:52.018073+00:00", "action": "T004", "status": "done", "files": ["plugins/com.amansprojects.starterpack.sdPlugin/src/input_simulation.rs"]}
