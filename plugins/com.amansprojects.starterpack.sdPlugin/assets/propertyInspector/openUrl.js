@@ -30,6 +30,7 @@ globalThis.connectElgatoStreamDeckSocket = function (port, context, registerEven
 	};
 
 	let settings = {};
+	let unconfirmed = {};
 	let ready = false;
 	let saving = false;
 	let revision = 0;
@@ -113,10 +114,10 @@ globalThis.connectElgatoStreamDeckSocket = function (port, context, registerEven
 		const changed = {};
 		for (const field of fields) {
 			const url = get(field).value.trim();
-			if (url !== (settings[field] ?? "")) changed[field] = url;
+			if (url !== (settings[field] ?? "") || Object.hasOwn(unconfirmed, field)) changed[field] = url;
 		}
-		if (browser.value !== (settings.browser ?? "")) changed.browser = browser.value;
-		if (fetchIcon.checked !== (settings.fetchIcon !== false)) changed.fetchIcon = fetchIcon.checked;
+		if (browser.value !== (settings.browser ?? "") || Object.hasOwn(unconfirmed, "browser")) changed.browser = browser.value;
+		if (fetchIcon.checked !== (settings.fetchIcon !== false) || Object.hasOwn(unconfirmed, "fetchIcon")) changed.fetchIcon = fetchIcon.checked;
 		if (!Object.keys(changed).length) {
 			if (status.textContent === labels.saving) status.textContent = labels.saved;
 			return;
@@ -126,7 +127,9 @@ globalThis.connectElgatoStreamDeckSocket = function (port, context, registerEven
 		displayError("", false);
 		status.textContent = labels.saving;
 		try {
+			unconfirmed = changed;
 			settings = await settingsSync.write({ ...settings, ...changed }, changed);
+			unconfirmed = {};
 			if (version === revision) status.textContent = labels.saved;
 		} catch (error) {
 			if (version === revision) displayError(error.message, socket.readyState === WebSocket.OPEN);

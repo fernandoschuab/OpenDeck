@@ -29,8 +29,8 @@ globalThis.createInspectorSettings = function (send, context, timeoutMessage) {
 		write: (payload, expected) => exchange(payload, expected),
 		receive(message) {
 			if (message.event !== "didReceiveSettings" || message.context !== context) return false;
-			const settings = message.payload?.settings;
-			if (pending && settings && Object.entries(pending.expected).every(([field, value]) => settings[field] === value)) {
+			const settings = message.payload?.settings ?? {};
+			if (pending && message.payload && Object.entries(pending.expected).every(([field, value]) => settings[field] === value)) {
 				pending.finish(null, settings);
 			}
 			return true;

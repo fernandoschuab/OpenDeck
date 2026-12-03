@@ -224,7 +224,7 @@ function option(value, caption = text(value)) {
 }
 
 function isDirty(sequence) {
-	return sequence.blocksDirty || sequence.draft !== sequence.saved;
+	return sequence.blocksDirty || sequence.draft !== sequence.saved || sequence.needsConfirmation;
 }
 
 function renderControls() {
@@ -340,13 +340,15 @@ async function autosave(sequence) {
 			.catch(() => {})
 			.then(async () => {
 				if (revision !== sequence.revision) return;
-				if (snapshot.draft !== sequence.saved) {
+				if (snapshot.draft !== sequence.saved || sequence.needsConfirmation) {
 					const change = { [sequence.field]: snapshot.draft };
 					const payload = { ...settings, ...change };
+					sequence.needsConfirmation = true;
 					const confirmation = settingsSync.write(payload, change);
 					settings = payload;
 					const confirmed = await confirmation;
 					sequence.saved = snapshot.draft;
+					sequence.needsConfirmation = false;
 					settings = confirmed;
 				}
 				if (revision !== sequence.revision) {
