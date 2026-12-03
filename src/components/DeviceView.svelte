@@ -227,7 +227,7 @@
 {#key device}
 	<span id="grid-description" class="sr-only">{$t("device_view.grid_description")}</span>
 	<div
-		class="flex flex-col justify-center grow px-16 py-6 overflow-auto"
+		class="device-grid flex flex-col justify-center grow px-16 py-6 overflow-auto"
 		class:items-center={device.columns <= 9}
 		class:hidden={$inspectedParentAction || selectedDevice != device.id}
 		class:device-fade-x={overflowsX && !overflowsY}
@@ -352,6 +352,11 @@
 {/key}
 
 <style>
+	/* WebKitGTK can paint the grid's native scrollbar above its open dialog. */
+	:global(.device-grid:has(dialog:modal)) {
+		overflow: hidden;
+	}
+
 	.device-fade-x {
 		mask-image: linear-gradient(to right, transparent, black 7.5rem, black calc(100% - 7.5rem), transparent);
 	}
