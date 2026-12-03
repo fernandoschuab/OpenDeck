@@ -11,6 +11,7 @@ const labels = {
 	restore: ["Use last valid sequence", "Usar última sequência válida"],
 	empty: ["Add an action to start a sequence.", "Adicione uma ação para montar a sequência."],
 	add: ["+ Add action", "+ Adicionar ação"],
+	stepSequence: ["Sequence", "Sequência"],
 	sequence: ["RON sequence", "Sequência RON"],
 	syntax: ["Syntax reference", "Referência de sintaxe"],
 	example: ["In long form, the same sequence is:", "Na forma completa, a mesma sequência é:"],
@@ -231,7 +232,7 @@ function renderControls() {
 	for (const tab of tabs) tab.disabled = !sequence || working;
 	restore.hidden = !sequence?.invalid || sequence.parsed === null;
 	restore.disabled = locked;
-	steps.hidden = !sequence?.blocks;
+	get("block-workspace").hidden = !sequence?.blocks?.length;
 	get("empty").hidden = !sequence?.blocks || sequence.blocks.length > 0 || Boolean(sequence.invalid);
 	add.hidden = activeTab !== 0 || !sequence?.blocks;
 	add.disabled = locked || Boolean(sequence?.invalid);
@@ -504,10 +505,10 @@ function revealCard(index, focus) {
 	if (focus) card.firstElementChild.focus({ preventScroll: true });
 	const visible = steps.getBoundingClientRect();
 	const bounds = card.getBoundingClientRect();
-	const left = bounds.left - (visible.left + 4);
-	const right = bounds.right - (visible.right - 4);
-	if (left < 0) steps.scrollLeft += left;
-	else if (right > 0) steps.scrollLeft += right;
+	const top = bounds.top - (visible.top + 3);
+	const bottom = bounds.bottom - (visible.bottom - 3);
+	if (top < 0) steps.scrollTop += top;
+	else if (bottom > 0) steps.scrollTop += bottom;
 }
 
 function selectStep(sequence, index, focus = false) {
@@ -527,11 +528,11 @@ function selectStep(sequence, index, focus = false) {
 }
 
 steps.addEventListener("keydown", (event) => {
-	if (!event.target.closest(".step-toggle") || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+	if (!event.target.closest(".step-toggle") || !["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
 	event.preventDefault();
 	const sequence = current();
 	const last = sequence.blocks.length - 1;
-	const offset = event.key === "ArrowLeft" ? -1 : 1;
+	const offset = event.key === "ArrowUp" ? -1 : 1;
 	const index = event.key === "Home" ? 0 : event.key === "End" ? last : Math.max(0, Math.min(last, sequence.selectedStep + offset));
 	selectStep(sequence, index, true);
 });
@@ -567,6 +568,7 @@ function renderSelectedStep(sequence) {
 	const title = element("h2", text(step.type));
 	title.id = "step-title";
 	const fields = element("div", undefined, "step-fields");
+	if (step.type === "Shortcut") fields.classList.add("shortcut-fields");
 	const move = (offset) => {
 		blocks.splice(index + offset, 0, ...blocks.splice(index, 1));
 		markEdited(sequence);
@@ -574,8 +576,8 @@ function renderSelectedStep(sequence) {
 	};
 	const actions = element("div", undefined, "step-actions");
 	actions.append(
-		actionButton("←", "moveEarlier", () => move(-1), index === 0),
-		actionButton("→", "moveLater", () => move(1), index === blocks.length - 1),
+		actionButton("↑", "moveEarlier", () => move(-1), index === 0),
+		actionButton("↓", "moveLater", () => move(1), index === blocks.length - 1),
 		actionButton("⧉", "duplicate", () => {
 			blocks.splice(index + 1, 0, clone(step));
 			markEdited(sequence);
