@@ -68,8 +68,16 @@
 	});
 
 	function applySelection(payload: PageSelection) {
-		if (selectedProfiles[payload.device]?.id !== payload.profile) return;
+		const profile = selectedProfiles[payload.device];
+		if (profile?.id !== payload.profile) return;
 		const folder = payload.folder ?? undefined;
+		if (payload.contents) {
+			const pages = folder === undefined ? profile.pages : profile.folders[folder]?.pages;
+			if (pages) {
+				pages[payload.page] = payload.contents;
+				selectedProfiles[payload.device] = profile;
+			}
+		}
 		if (payload.device === value && (selectedPages[payload.device] !== payload.page || selectedFolders[payload.device] !== folder)) {
 			$inspectedInstance = null;
 			$inspectedParentAction = null;

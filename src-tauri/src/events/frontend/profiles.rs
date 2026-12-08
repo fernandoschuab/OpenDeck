@@ -14,13 +14,24 @@ pub struct PageChangedEvent {
 	pub profile: String,
 	pub page: u8,
 	pub folder: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub contents: Option<Page>,
 }
 
-pub fn emit_page_changed(device: String, profile: String, page: u8, folder: Option<u32>) {
+fn emit_page_changed(device: String, profile: String, page: u8, folder: Option<u32>, contents: Option<Page>) {
 	if let Some(app) = crate::APP_HANDLE.get()
 		&& let Some(window) = app.get_webview_window("main")
 	{
-		let _ = window.emit("page_changed", PageChangedEvent { device, profile, page, folder });
+		let _ = window.emit(
+			"page_changed",
+			PageChangedEvent {
+				device,
+				profile,
+				page,
+				folder,
+				contents,
+			},
+		);
 	}
 }
 
@@ -134,7 +145,8 @@ async fn navigate_locked(device: &str, locks: &mut LocksMut<'_>, expected: Optio
 	}
 	locks.device_stores.select_address(device, &id, target)?;
 	show_transition(device, old_page.as_ref(), new_page.as_ref()).await;
-	emit_page_changed(device.to_owned(), id, target_index, target.folder);
+	let contents = if current.folder.is_some() || target.folder.is_some() { new_page } else { None };
+	emit_page_changed(device.to_owned(), id, target_index, target.folder, contents);
 	Ok(target_index)
 }
 
@@ -233,6 +245,7 @@ async fn apply_selected_profile(device: &str, id: &str, notify_selection: bool, 
 		profile: id.to_owned(),
 		page: index,
 		folder: address.folder,
+		contents: None,
 	};
 	if let Some(window) = crate::APP_HANDLE.get().and_then(|app| app.get_webview_window("main")) {
 		let _ = window.emit(if notify_selection { "profile_selected" } else { "page_changed" }, event);
@@ -249,6 +262,7 @@ pub async fn get_selected_location(device: String) -> Result<PageChangedEvent, E
 		profile: profile.id.clone(),
 		page: profile.page_index(address).unwrap_or_default() as u8,
 		folder: address.folder,
+		contents: None,
 	})
 }
 
@@ -380,7 +394,7 @@ async fn edit_pages(device: &str, expected_profile: &str, expected_folder: Optio
 	if changed_page {
 		show_transition(device, old_page.as_ref(), profile.page_at(target)).await;
 	}
-	emit_page_changed(device.to_owned(), id, new_index, current.folder);
+	emit_page_changed(device.to_owned(), id, new_index, current.folder, None);
 	Ok(profile)
 }
 
@@ -470,7 +484,7 @@ pub(super) async fn finish_folder_removal(
 		locks.device_stores.clear_folder_view(device);
 		let root = locks.device_stores.get_selected_page(device, &profile.id, profile.pages.len())?;
 		show_transition(device, old_page, profile.pages.get(root as usize)).await;
-		emit_page_changed(device.to_owned(), profile.id.clone(), root, None);
+		emit_page_changed(device.to_owned(), profile.id.clone(), root, None, None);
 	}
 	Ok(())
 }

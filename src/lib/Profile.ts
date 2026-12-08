@@ -25,6 +25,7 @@ export type PageSelection = {
 	device: string;
 	folder: number | null;
 	page: number;
+	contents?: Page;
 };
 
 export function pagesIn(profile: Profile, folder?: number | null): Page[] {
