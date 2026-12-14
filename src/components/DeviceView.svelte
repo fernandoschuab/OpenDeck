@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Action } from "$lib/Action";
 	import type { ActionInstance } from "$lib/ActionInstance";
-	import type { Context } from "$lib/Context";
+	import { formatActionContext, type Context } from "$lib/Context";
 	import type { DeviceInfo } from "$lib/DeviceInfo";
 	import { FOLDER_ACTION, folderIdOf, foldersRemovedWithKeys, pageAt, pageHasActions, pagesIn, type InstanceEdit, type Profile } from "$lib/Profile";
 	import type { CopiedItem } from "$lib/propertyInspector";
@@ -14,6 +14,7 @@
 	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
 
 	import { invoke } from "@tauri-apps/api/core";
+	import { listen } from "@tauri-apps/api/event";
 	import { ask } from "@tauri-apps/plugin-dialog";
 
 	export let device: DeviceInfo;
@@ -26,6 +27,28 @@
 	$: pages = pagesIn(profile, selectedFolder);
 	$: currentPage = pages[selectedPage] ?? pages[0] ?? profile.pages[0];
 	$: location = { device: device.id, profile: profile.id, folder: selectedFolder, page: currentPage.id ?? selectedPage };
+
+	type UpdateStateEvent = { context: string; contents: ActionInstance | null };
+	type InstanceRequest = () => Promise<InstanceEdit | null>;
+
+	// Creating or moving an instance sends willAppear to its plugin before the backend replies.
+	// If the plugin sets its image or title straight away, that update_state event can arrive first,
+	// and the reply still holds the instance as it was before the change. Prefer the newest update_state.
+	async function withLatestState(destination: Context, request: InstanceRequest): Promise<InstanceEdit | null> {
+		const target = formatActionContext(destination);
+		let latest: ActionInstance | null = null;
+
+		const unlisten = await listen<UpdateStateEvent>("update_state", ({ payload }) => {
+			if (payload.context == target) latest = payload.contents;
+		});
+
+		try {
+			const response = await request();
+			return response && latest ? { ...response, instance: latest } : response;
+		} finally {
+			unlisten();
+		}
+	}
 
 	function handleDragStart({ dataTransfer }: DragEvent, controller: string, position: number) {
 		if (!dataTransfer) return;
@@ -63,16 +86,19 @@
 		const array = slots(context);
 		if (!array || array[context.position]) return;
 		if (action.uuid === FOLDER_ACTION && (context.folder !== undefined || context.controller !== "Keypad")) return;
-		const response = await invoke<InstanceEdit | null>("create_instance", {
-			context,
-			action,
-			folderName: action.uuid === FOLDER_ACTION ? $t("folders.folder") : null,
-		});
+		const create: InstanceRequest = () =>
+			invoke<InstanceEdit | null>("create_instance", {
+				context,
+				action,
+				folderName: action.uuid === FOLDER_ACTION ? $t("folders.folder") : null,
+			});
+		const response = await withLatestState(context, create);
 		if (response) applyEdit(context, response);
 	}
 
 	async function moveOrCopy(source: Context, destination: Context, retain: boolean) {
-		const response = await invoke<InstanceEdit | null>("move_instance", { source, destination, retain });
+		const move: InstanceRequest = () => invoke<InstanceEdit | null>("move_instance", { source, destination, retain });
+		const response = await withLatestState(destination, move);
 		if (!response || !applyEdit(destination, response) || retain) return;
 		const original = slots(source);
 		if (original) {

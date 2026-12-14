@@ -33,7 +33,11 @@ async fn focused_app() -> Option<(String, std::path::PathBuf)> {
 	if gnome_wayland() {
 		return tokio::time::timeout(Duration::from_millis(750), crate::app_launcher::focused_window()).await.ok().flatten();
 	}
-	get_active_window().ok().map(|win| (win.app_name, win.process_path))
+	tokio::task::spawn_blocking(get_active_window)
+		.await
+		.ok()
+		.and_then(Result::ok)
+		.map(|win| (win.app_name, win.process_path))
 }
 
 pub fn init_application_watcher() {
@@ -112,13 +116,16 @@ pub fn init_application_watcher() {
 				crate::app_presence::refresh_processes(&system);
 			}
 			if watch_plugins {
+				// Snapshot the plugins so APPLICATION_PLUGINS is never awaited while APPLICATION_PROCESSES is held.
+				// start_monitoring takes them in the opposite order, so doing so here could deadlock.
+				let application_plugins = APPLICATION_PLUGINS.read().await.clone();
 				for (application, processes) in APPLICATION_PROCESSES.write().await.iter_mut() {
 					let mut alive_processes = Vec::with_capacity(processes.len());
 					for pid in processes.iter() {
 						if system.process(Pid::from_u32(*pid)).is_some() {
 							alive_processes.push(*pid);
 						} else {
-							for plugin in APPLICATION_PLUGINS.read().await.get(application).into_iter().flatten() {
+							for plugin in application_plugins.get(application).into_iter().flatten() {
 								let _ = crate::events::outbound::applications::application_did_terminate(plugin, application.clone()).await;
 							}
 						}

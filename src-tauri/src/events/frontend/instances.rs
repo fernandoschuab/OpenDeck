@@ -194,6 +194,11 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool) 
 		if let Some(old) = src {
 			crate::profile_picker::reset(&old.context);
 			let _ = crate::events::outbound::will_appear::will_disappear(old, source_visible).await;
+			if let Some(children) = &old.children {
+				for child in children {
+					let _ = remove_dir_all(instance_images_dir(&child.context)).await;
+				}
+			}
 			let _ = remove_dir_all(instance_images_dir(&old.context)).await;
 		}
 		*src = None;

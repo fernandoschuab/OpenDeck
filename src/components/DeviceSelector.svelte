@@ -89,10 +89,14 @@
 
 	listen<PageSelection>("page_changed", ({ payload }) => applySelection(payload));
 
-	(async () => (devices = await invoke("get_devices")))();
+	let gotEvent = false;
 	listen("devices", ({ payload }: { payload: { [id: string]: DeviceInfo } }) => {
+		gotEvent = true;
 		registered = registered.filter((id) => payload[id]);
 		devices = payload;
+	}).then(async () => {
+		const current: { [id: string]: DeviceInfo } = await invoke("get_devices");
+		if (!gotEvent) devices = current;
 	});
 
 	let buildInfo: string;

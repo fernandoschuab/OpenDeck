@@ -6,11 +6,7 @@ use std::io::Write;
 use std::str::FromStr;
 
 pub(crate) fn valid_plugin_id(id: &str) -> bool {
-	!id.is_empty()
-		&& id != "."
-		&& id != ".."
-		&& !id.ends_with('.')
-		&& id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+	!id.is_empty() && id != "." && id != ".." && !id.ends_with('.') && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
 }
 
 pub async fn set_settings(event: super::ContextAndPayloadEvent<serde_json::Value>, from_property_inspector: bool) -> Result<(), anyhow::Error> {
