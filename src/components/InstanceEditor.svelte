@@ -73,7 +73,7 @@
 	$: current = instance.states[state];
 	$: bold = current.style.includes("Bold");
 	$: italic = current.style.includes("Italic");
-	$: libraryColour = libraryColourEdit ? libraryColourEdit.colour : (current.icon_colour ?? null);
+	$: libraryColour = libraryColourEdit ? libraryColourEdit.colour : (current.icon_colour ?? defaultIconColour);
 	$: preview = {
 		...current,
 		image_override: libraryOpen && libraryPreview ? libraryPreview : current.image_override,
@@ -182,7 +182,7 @@
 		const index = state;
 		const context = instance.context;
 		pending = true;
-		const iconColour = libraryColourEdit;
+		const iconColour = libraryColourEdit ?? (current.icon_colour ? undefined : { colour: libraryColour });
 		const imageScale = libraryScale;
 		const save = pendingEdit.then(async () => {
 			const image = await artworkForLibrary(source).fitted;
