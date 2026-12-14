@@ -65,7 +65,7 @@ async function prependMetainfoRelease(version: string) {
 	const li = subjects.map((s) => `\t\t\t\t\t<li>${s}</li>`).join("\n");
 	const block = [
 		`\t\t<release version="${version}" date="${new Date().toISOString().split("T")[0]}">`,
-		`\t\t\t<url type="details">https://github.com/nekename/OpenDeck/releases/tag/v${version}</url>`,
+		`\t\t\t<url type="details">https://github.com/fernandoschuab/OpenDeck/releases/tag/v${version}</url>`,
 		"\t\t\t<description>",
 		"\t\t\t\t<ul>",
 		li,

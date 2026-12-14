@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-GITHUB_REPO="nekename/OpenDeck"
+GITHUB_REPO="fernandoschuab/OpenDeck"
 FLATHUB_APP_ID="me.amankhanna.opendeck"
-UDEV_RULES_URL="https://raw.githubusercontent.com/nekename/OpenDeck/refs/heads/release/src-tauri/bundle/40-streamdeck.rules"
+UDEV_RULES_URL="https://raw.githubusercontent.com/fernandoschuab/OpenDeck/refs/heads/release/src-tauri/bundle/40-streamdeck.rules"
 
 if [ -t 1 ]; then
     RED="\033[0;31m"

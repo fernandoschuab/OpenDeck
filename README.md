@@ -32,14 +32,14 @@ Special thanks go to the developers of [Tauri](https://github.com/tauri-apps/tau
 > If you're using a Debian, Ubuntu, Fedora, Fedora Atomic, openSUSE or Arch-based distribution, you can try the automated installation script:
 >
 > ```bash
-> curl -sSL https://raw.githubusercontent.com/nekename/OpenDeck/main/install_opendeck.sh | bash
+> curl -sSL https://raw.githubusercontent.com/fernandoschuab/OpenDeck/main/install_opendeck.sh | bash
 > ```
 >
 > This downloads a published package suitable for your distribution and sets up udev rules. It can also install Wine and Node.js for plugins.
 >
 > To use the source code in your checkout, run `bash install_opendeck.sh` there on Linux. It builds OpenDeck and installs it to `~/.local/bin/opendeck` with a launcher for your user. This mode uses your existing system dependencies and udev rules. Use `bash install_opendeck.sh --remote` to install a published package from the checkout.
 
-- Download the latest release from [GitHub Releases](https://github.com/nekename/OpenDeck/releases/latest).
+- Download the latest release from [GitHub Releases](https://github.com/fernandoschuab/OpenDeck/releases/latest).
   - You should avoid AppImage releases of OpenDeck as they tend to have problems (you should also just avoid AppImages in general).
   - For users of Arch-based distributions, there is the `opendeck` package in the `extra` repo for the latest release, as well as the `opendeck-git` AUR package for the latest commit on the `main` branch of this repository.
 - Install OpenDeck using your package manager of choice.
@@ -54,12 +54,12 @@ Special thanks go to the developers of [Tauri](https://github.com/tauri-apps/tau
 
 ### Windows
 
-- Download the latest release (`.exe` or `.msi`) from [GitHub Releases](https://github.com/nekename/OpenDeck/releases/latest).
+- Download the latest release (`.exe` or `.msi`) from [GitHub Releases](https://github.com/fernandoschuab/OpenDeck/releases/latest).
 - Double-click the downloaded file to run the installer.
 
 ### macOS
 
-- Download the latest release from [GitHub Releases](https://github.com/nekename/OpenDeck/releases/latest).
+- Download the latest release from [GitHub Releases](https://github.com/fernandoschuab/OpenDeck/releases/latest).
 - If you downloaded a `.dmg`, open the downloaded disk image and drag the application inside into your Applications folder; otherwise, extract the `.tar.gz` to your Applications folder.
 - Open the installed application. Note: if you receive a warning about OpenDeck being distributed by an unknown developer, _right-click the app in Finder and then click Open_ to suppress the warning.
 - If you intend to use plugins that are only compiled for Windows, you will need to have [Wine](https://www.winehq.org/) installed on your system.
@@ -83,7 +83,7 @@ To change other options, open Settings. From here, you can also view information
 ### Troubleshooting
 
 - Ensure you are running the latest version of OpenDeck, as well as recent versions of related software (e.g. Spotify or OBS).
-- Check the [FAQ](https://github.com/nekename/OpenDeck/wiki/0.-FAQ) and [GitHub Issues](https://github.com/nekename/OpenDeck/issues) to see if there's a fix for your problem already.
+- Check the [FAQ](https://github.com/fernandoschuab/OpenDeck/wiki/0.-FAQ) and [GitHub Issues](https://github.com/fernandoschuab/OpenDeck/issues) to see if there's a fix for your problem already.
 - Check the OpenDeck log file for any important messages. This file should be included with any support request.
   - You can also run OpenDeck from the terminal to see the logs directly if it's easier than finding the log file or if the log file is empty or missing details.
   - For issues with plugins, you can also check the plugin's logs (in the same folder, sometimes as well as a file named `plugin.log` or similar in the plugin's own folder).
@@ -99,7 +99,7 @@ To change other options, open Settings. From here, you can also view information
 
 - [Discord](https://discord.gg/26Nf8rHvaj)
 - [Matrix](https://matrix.to/#/#opendeck:matrix.org)
-- [GitHub Issues](https://github.com/nekename/OpenDeck/issues)
+- [GitHub Issues](https://github.com/fernandoschuab/OpenDeck/issues)
 
 ### Building from source / contributing
 
